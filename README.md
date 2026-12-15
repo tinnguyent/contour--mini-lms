@@ -99,6 +99,12 @@ Both `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` can b
 
 > Check out [the docs for Local Development](https://supabase.com/docs/guides/getting-started/local-development) to also run Supabase locally.
 
+## Authentication (local development vs production)
+
+- Local Supabase runs with email confirmation **disabled** (`supabase/config.jsonc` → `auth.email.enable_confirmations = false`), so a new student can sign in immediately and tests never need to read email.
+- New accounts always become **students**: the `on_auth_user_created` trigger sets `role = 'student'` and ignores any role sent from the browser. Create admins only through seed data or SQL.
+- **Production must** enable email confirmation, rate limiting and CAPTCHA. These are intentionally out of scope for the local setup (AUTH-03, SEC-23).
+
 ## Feedback and issues
 
 Please file feedback and issues over on the [Supabase GitHub org](https://github.com/supabase/supabase/issues/new/choose).
