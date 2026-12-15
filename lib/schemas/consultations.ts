@@ -1,5 +1,7 @@
 import * as z from "zod";
 
+import { isDisplayStatus, type DisplayStatus } from "@/lib/api/consultations";
+
 /**
  * PostgreSQL `btrim(text)` with no second argument removes only spaces
  * (U+0020) from both ends. This is deliberately NOT `String.prototype.trim()`,
@@ -92,3 +94,85 @@ export const createConsultationSchema = z.strictObject({
 });
 
 export type CreateConsultationInput = z.infer<typeof createConsultationSchema>;
+
+const DEFAULT_LIST_LIMIT = 20;
+const MAX_LIST_LIMIT = 50;
+// Query strings carry integers as decimal text; reject signs, decimals and
+// other numeric forms (e.g. "1e3") before converting.
+const DECIMAL_INTEGER = /^\d+$/;
+
+function splitStatusTokens(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0);
+}
+
+const statusFilter = z
+  .string()
+  .optional()
+  .transform((value) => splitStatusTokens(value))
+  .refine((tokens) => tokens.every((token) => isDisplayStatus(token)), {
+    message:
+      "status must be one or more of upcoming, past, completed, cancelled.",
+  })
+  // Safe to narrow: the refine above guarantees every token is a display status.
+  .transform((tokens) =>
+    tokens.filter((token): token is DisplayStatus => isDisplayStatus(token)),
+  );
+
+const limitParam = z
+  .string()
+  .optional()
+  .refine((value) => value === undefined || DECIMAL_INTEGER.test(value), {
+    message: `limit must be an integer between 1 and ${MAX_LIST_LIMIT}.`,
+  })
+  .transform((value) =>
+    value === undefined ? DEFAULT_LIST_LIMIT : Number(value),
+  )
+  .refine((value) => value >= 1 && value <= MAX_LIST_LIMIT, {
+    message: `limit must be an integer between 1 and ${MAX_LIST_LIMIT}.`,
+  });
+
+const offsetParam = z
+  .string()
+  .optional()
+  .refine((value) => value === undefined || DECIMAL_INTEGER.test(value), {
+    message: "offset must be a non-negative integer.",
+  })
+  .transform((value) => (value === undefined ? 0 : Number(value)))
+  // Number.isSafeInteger rejects non-finite values (e.g. a long digit string
+  // that converts to Infinity) and anything beyond Number.MAX_SAFE_INTEGER,
+  // so out-of-range offsets become a 400 instead of reaching PostgREST as
+  // offset=Infinity&limit=NaN (which would surface as a 500).
+  .refine((value) => Number.isSafeInteger(value) && value >= 0, {
+    message: "offset must be a non-negative safe integer.",
+  });
+
+/**
+ * GET /api/consultations query (T6, API-30..32). Query-string fields arrive as
+ * strings, so each is bounds-checked and coerced. `status` is a comma-separated
+ * display-status list; absence, an empty value or only-empty tokens mean "all".
+ * Unknown values fail, which the handler maps to 400 VALIDATION_ERROR.
+ */
+export const listConsultationsSchema = z
+  .object({
+    status: statusFilter,
+    limit: limitParam,
+    offset: offsetParam,
+  })
+  // Each field is individually safe, but the service builds the inclusive range
+  // as `range(offset, offset + limit)`. Validate the relationship here so an
+  // unsafe endpoint never reaches PostgREST (offset can be safe on its own while
+  // offset + limit overflows Number.MAX_SAFE_INTEGER).
+  .refine((value) => Number.isSafeInteger(value.offset + value.limit), {
+    message: "offset + limit must remain a safe integer.",
+    path: ["offset"],
+  })
+  .transform((value) => ({
+    statuses: value.status,
+    limit: value.limit,
+    offset: value.offset,
+  }));
+
+export type ListConsultationsQuery = z.infer<typeof listConsultationsSchema>;

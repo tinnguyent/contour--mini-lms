@@ -2,6 +2,8 @@ import { ServiceError } from "@/lib/api/error";
 import {
   toConsultationJson,
   type ConsultationJson,
+  type ConsultationsPage,
+  type DisplayStatus,
 } from "@/lib/api/consultations";
 import {
   isAlignedTo15Minutes,
@@ -129,4 +131,55 @@ export async function createConsultation(
   }
 
   return toConsultationJson(read.data);
+}
+
+/** Validated inputs for the T6 list endpoint (API-30..32). */
+export type ListConsultationsParams = {
+  statuses: DisplayStatus[];
+  limit: number;
+  offset: number;
+};
+
+/**
+ * Lists the authenticated student's consultations (STU-01..03, API-30..32).
+ *
+ * Ownership is enforced twice: an explicit `student_id` filter derived only
+ * from the authenticated user (API-03) and the view's RLS policies (SEC-07).
+ * The view derives `display_status` (DATA-20), so status filtering happens on
+ * that computed column. Rows are ordered `scheduled_at` ascending with `id` as
+ * a stable tie-breaker, and `limit + 1` rows are requested so `hasMore` needs
+ * no count query (API-31).
+ */
+export async function listConsultations(
+  studentId: string,
+  params: ListConsultationsParams,
+): Promise<ConsultationsPage> {
+  const supabase = await createClient();
+
+  let query = supabase
+    .from("consultations_with_status")
+    .select("*")
+    .eq("student_id", studentId);
+
+  if (params.statuses.length > 0) {
+    query = query.in("display_status", params.statuses);
+  }
+
+  const { data, error } = await query
+    .order("scheduled_at", { ascending: true })
+    .order("id", { ascending: true })
+    .range(params.offset, params.offset + params.limit);
+
+  if (error) {
+    throw mapConsultationDbError(error);
+  }
+
+  const rows = data ?? [];
+  const hasMore = rows.length > params.limit;
+  const page = hasMore ? rows.slice(0, params.limit) : rows;
+
+  return {
+    data: page.map((row) => toConsultationJson(row)),
+    pagination: { limit: params.limit, offset: params.offset, hasMore },
+  };
 }
