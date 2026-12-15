@@ -105,6 +105,21 @@ Both `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` can b
 - New accounts always become **students**: the `on_auth_user_created` trigger sets `role = 'student'` and ignores any role sent from the browser. Create admins only through seed data or SQL.
 - **Production must** enable email confirmation, rate limiting and CAPTCHA. These are intentionally out of scope for the local setup (AUTH-03, SEC-23).
 
+### Seed accounts (development only)
+
+`npx supabase db reset` loads `supabase/seed.sql` with these accounts. **All use the password `Password123!`. They are development data only** — never create these accounts or reuse this password outside a local environment (TEST-04, SEC-23).
+
+| Role | Email | Seed rows |
+|---|---|---|
+| Admin | `admin@example.com` | none; sees every student's consultations at `/admin` (read-only) |
+| Student | `student.a@example.com` | one consultation in each display status (`upcoming`, `past`, `completed`, `cancelled`) |
+| Student | `student.b@example.com` | `upcoming` and `past` consultations |
+
+## Tests
+
+- `npm test` runs Vitest (unit, API, service and live service integration); `npm run test:e2e` runs Playwright against `npm run dev` and the local Supabase stack (Flow 1 also needs the test-only `SUPABASE_SECRET_KEY` from `.env.local` to delete the accounts it signs up, including any left by an interrupted run). Run `npx supabase db reset` first so the seeded fixtures exist. The database assertions in `supabase/tests/` and the Vitest integration tests describe that seed state (for example, exactly two students), so run them before `npm run test:e2e` or reset again afterwards.
+- Student pagination interactions (Next/Previous, the `offset` sent to the API, the filter-reset to page 1, a failing later page and the empty states) are covered by route-mocked Playwright E2E tests in `tests/e2e/student-dashboard.spec.ts`. A live multi-page journey is intentionally excluded because it would require adding 21+ seeded rows (the page size is 20).
+
 ## Feedback and issues
 
 Please file feedback and issues over on the [Supabase GitHub org](https://github.com/supabase/supabase/issues/new/choose).
