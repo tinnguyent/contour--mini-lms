@@ -257,8 +257,9 @@ Refs: BOOK-01..06, STU-05, STU-07, SEC-22
 
 Notes:
 - Booking is an inline card on `/dashboard`; reschedule replaces the row's Actions
-  content. No new dependency, modal or form library. Both forms are `noValidate`:
-  `min`/`step={900}` are picker affordances, and every client slot check goes through
+  content. No new dependency, modal or form library. Both forms are `noValidate`;
+  T10.1 replaced the original datetime-local `min`/`step` affordances with a native
+  date input + 15-minute select, and every client slot check still goes through
   `validateSlotInput()` (past, 15-minute alignment, invalid/DST-gap).
 - Profile names are read server-side from the student's own `profiles` row (RLS)
   inside the dashboard's Suspense boundary; no new API, no metadata.
@@ -273,10 +274,10 @@ Notes:
 Validation results:
 - `npx tsc --noEmit`: PASS
 - `npm run lint`: PASS
-- `npm test`: PASS (18 files, 225 tests)
+- `npm test`: PASS (18 files, 233 tests; re-validated on the final T10+T10.1 branch)
 - `npm run build`: PASS (Cache Components; `/dashboard` is partial prerender)
 - `npx supabase db reset`: PASS
-- `npm run test:e2e`: PASS (20 tests = 6 T10 + 13 T9 + the existing smoke test)
+- `npm run test:e2e`: PASS (23 tests = 9 T10/T10.1 + 13 T9 + the existing smoke test)
 
 ## T10.1 — Date & time picker UX polish
 Refs: BOOK-04, BOOK-06, NFR-20, NFR-21
@@ -295,7 +296,8 @@ Notes:
 - Native picker dismissal is UA-owned: there is no standard close API, and
   Safari/macOS intentionally keeps its date popover open on selection (WebKit
   #216515). The split removes Chromium's pending-time cause; no JS/blur hack was
-  added, and manual Safari QA remains.
+  added. Manual QA (including Safari/macOS) has been performed and accepted; the
+  platform limitation is documented, not worked around.
 - The old "fill a misaligned datetime" E2E case is replaced by option-level
   assertions because the UI can no longer produce such a value; the
   `validateSlotInput` unit tests still cover past/misaligned/gap rejection.
