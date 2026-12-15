@@ -12,6 +12,52 @@ export type ApiErrorCode =
   | "SLOT_NOT_ALIGNED"
   | "INTERNAL_ERROR";
 
+/**
+ * The one code -> user-facing message map (T9, STU-07). Server and client code
+ * share it, so a new ApiErrorCode cannot reach the UI without a message: the
+ * `satisfies` clause turns a missing entry into a type error. Messages never
+ * contain SQL, table, constraint or stack details (API-23).
+ */
+export const API_ERROR_MESSAGES = {
+  VALIDATION_ERROR:
+    "Some of the details you entered are invalid. Please review them and try again.",
+  UNAUTHENTICATED: "Your session has expired. Please sign in again.",
+  FORBIDDEN: "You do not have permission to do that.",
+  NOT_FOUND: "That consultation could not be found.",
+  SLOT_TAKEN: "You already have a consultation at this time.",
+  INVALID_STATE:
+    "This action is not allowed for the consultation's current status.",
+  SLOT_IN_PAST: "Choose a time in the future.",
+  SLOT_NOT_ALIGNED: "Choose a time on a 15-minute slot.",
+  INTERNAL_ERROR: "Something went wrong. Please try again.",
+} satisfies Record<ApiErrorCode, string>;
+
+export function apiErrorMessage(code: ApiErrorCode): string {
+  return API_ERROR_MESSAGES[code];
+}
+
+/** True when a value is one of the public API-20 codes (used when parsing). */
+export function isApiErrorCode(value: unknown): value is ApiErrorCode {
+  return typeof value === "string" && Object.hasOwn(API_ERROR_MESSAGES, value);
+}
+
+/**
+ * An error raised by the browser side of the API layer, carrying the HTTP
+ * status and the public API-20 code so callers can render apiErrorMessage(code).
+ * Its `message` is diagnostic only and is never shown to the user.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: ApiErrorCode;
+
+  constructor(status: number, code: ApiErrorCode) {
+    super(`API request failed with status ${status} (${code})`);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export function errorResponse(
   status: number,
   code: ApiErrorCode,

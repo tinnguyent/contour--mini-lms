@@ -114,11 +114,30 @@ Tests: `tests/api/admin-list.test.ts`
 
 ## T9 — Student dashboard UI
 Refs: STU-01..07, NFR-20, NFR-21, CONS-07
-- [ ] Table with time (browser time zone), reason, status, actions
-- [ ] Multi-select status filter and previous/next paging
-- [ ] Complete checkbox enabled only for `past`/`completed`; reschedule/cancel only for `upcoming`
-- [ ] Loading, empty and error states; buttons disabled while pending
-- [ ] One `code` → message map, used by all screens
+- [x] Table with time (browser time zone), reason, status, actions
+- [x] Multi-select status filter and previous/next paging
+- [x] Complete checkbox enabled only for `past`/`completed`; reschedule/cancel only for `upcoming`
+- [x] Loading, empty and error states; buttons disabled while pending
+- [x] One `code` → message map, used by all screens
+
+Notes:
+- Server state via `@tanstack/react-query` (approved direction); UI state (filter, offset) stays in `useState`.
+- Cancel confirmation uses `window.confirm()`; reschedule is T10 and is not rendered.
+- Cache isolation: user id in every query key, `queryClient.clear()` before sign-out, one
+  `onAuthStateChange` subscription in `app/providers.tsx` owns auth-driven navigation (same tab,
+  other tabs, expiry, account switch), and a `401` navigates to `/auth/login` (hard navigation).
+- `LogoutButton` no longer navigates: it clears the cache, signs out, and shows
+  "Could not sign out. Please try again." if Supabase rejects the request.
+
+Validation results:
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (17 files, 209 tests)
+- `npm run build`: PASS (Cache Components; `/dashboard` is partial prerender, API routes dynamic)
+- `npx supabase db reset`: PASS
+- `npm run test:e2e`: PASS (14 tests = 13 T9 + the existing smoke test; covers filter/paging,
+  complete/uncomplete, pending-state disabling, cancel with confirmation, mapped error state,
+  mobile/keyboard, cross-tab logout, cross-tab account switch, failed sign-out)
 
 ## T10 — Booking, reschedule, cancel UI
 Refs: BOOK-01..06, STU-05, STU-07, SEC-22
