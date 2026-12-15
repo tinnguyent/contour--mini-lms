@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 // Serial: several scenarios toggle the same seeded `past` row and the shared
 // local database, so they must not run concurrently.
@@ -23,6 +23,40 @@ function row(page: Page, reason: RegExp) {
 /** The Status column (When, Reason, Status, Actions). */
 function statusCell(page: Page, reason: RegExp) {
   return row(page, reason).locator("td").nth(2);
+}
+
+/** An API-11 consultation item for route-mocked responses. */
+function consultationRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "00000000-0000-4000-8000-000000000111",
+    firstName: "Alice",
+    lastName: "Nguyen",
+    reason: "First page item",
+    // Must be parseable: ConsultationRow formats it while rendering.
+    scheduledAt: "2030-01-01T14:00:00+00:00",
+    status: "scheduled",
+    completedAt: null,
+    displayStatus: "upcoming",
+    createdAt: "2026-12-15T10:00:00+00:00",
+    ...overrides,
+  };
+}
+
+/** An API-31 list envelope for route-mocked responses. */
+function pageBody(data: unknown[], offset = 0, hasMore = false) {
+  return { data, pagination: { limit: 20, offset, hasMore } };
+}
+
+async function fulfillJson(
+  route: Route,
+  body: unknown,
+  status = 200,
+): Promise<void> {
+  await route.fulfill({
+    status,
+    contentType: "application/json",
+    body: JSON.stringify(body),
+  });
 }
 
 test("redirects anonymous visitors to the login page (AUTH-05)", async ({
@@ -224,6 +258,230 @@ test("disables paging on a single page of results (STU-03)", async ({
   await expect(
     page.getByRole("button", { name: "Next", exact: true }),
   ).toBeDisabled();
+});
+
+test("pages through the student list and resets paging when filtering (STU-03, STU-02, API-31)", async ({
+  page,
+}) => {
+  // A controllable clock lets the cached first page become stale (>30s), so
+  // returning to it really refetches instead of relying on arbitrary sleeps.
+  await page.clock.install();
+
+  // The query string is required so this mock only ever sees the list GET;
+  // a PATCH under /api/consultations/{id} must not be swallowed.
+  const requests: Array<{ offset: string; status: string | null }> = [];
+  await page.route("**/api/consultations?*", (route) => {
+    const url = new URL(route.request().url());
+    const offset = url.searchParams.get("offset") ?? "0";
+    const status = url.searchParams.get("status");
+    requests.push({ offset, status });
+
+    if (status === "cancelled") {
+      return fulfillJson(
+        route,
+        pageBody(
+          [
+            consultationRow({
+              id: "00000000-0000-4000-8000-000000000113",
+              reason: "Filtered page item",
+              status: "cancelled",
+              displayStatus: "cancelled",
+            }),
+          ],
+          0,
+          false,
+        ),
+      );
+    }
+
+    return fulfillJson(
+      route,
+      offset === "0"
+        ? pageBody(
+            [
+              consultationRow({
+                id: "00000000-0000-4000-8000-000000000111",
+                reason: "First page item",
+              }),
+            ],
+            0,
+            true,
+          )
+        : pageBody(
+            [
+              consultationRow({
+                id: "00000000-0000-4000-8000-000000000112",
+                reason: "Second page item",
+              }),
+            ],
+            20,
+            false,
+          ),
+    );
+  });
+
+  await signIn(page, STUDENT_A);
+
+  const previous = page.getByRole("button", { name: "Previous", exact: true });
+  const next = page.getByRole("button", { name: "Next", exact: true });
+
+  // Page 1: hasMore true keeps Next available, Previous is the first page.
+  await expect(page.getByText("Page 1")).toBeVisible();
+  await expect(page.getByText("First page item")).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeEnabled();
+
+  await next.click();
+
+  await expect(page.getByText("Second page item")).toBeVisible();
+  await expect(page.getByText("Page 2")).toBeVisible();
+  await expect(page.getByText("First page item")).toHaveCount(0);
+  await expect(previous).toBeEnabled();
+  await expect(next).toBeDisabled();
+  expect(requests.some((request) => request.offset === "20")).toBe(true);
+
+  // M3: Previous returns to page 1 and refetches it (the cached page is stale
+  // after the clock jump), so an offset=0 request is made again.
+  await page.clock.fastForward(31_000);
+  await previous.click();
+
+  await expect(page.getByText("Page 1")).toBeVisible();
+  await expect(page.getByText("First page item")).toBeVisible();
+  await expect(page.getByText("Second page item")).toHaveCount(0);
+  await expect(previous).toBeDisabled();
+  expect(
+    requests.filter(
+      (request) => request.status === null && request.offset === "0",
+    ).length,
+  ).toBeGreaterThanOrEqual(2);
+
+  // M4: from page 2, changing the filter must reset the query to offset 0.
+  await next.click();
+  await expect(page.getByText("Page 2")).toBeVisible();
+  await page.getByRole("checkbox", { name: "Cancelled", exact: true }).click();
+
+  await expect(page.getByText("Page 1")).toBeVisible();
+  await expect(page.getByText("Filtered page item")).toBeVisible();
+  await expect(page.getByText("Second page item")).toHaveCount(0);
+  const filteredRequests = requests.filter(
+    (request) => request.status === "cancelled",
+  );
+  expect(filteredRequests.length).toBeGreaterThanOrEqual(1);
+  expect(filteredRequests.every((request) => request.offset === "0")).toBe(
+    true,
+  );
+
+  // Clearing the filter also returns to the unfiltered first page.
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.getByText("Page 1")).toBeVisible();
+  await expect(page.getByText("First page item")).toBeVisible();
+});
+
+test("keeps a recoverable error state when the second page fails (STU-06, STU-07)", async ({
+  page,
+}) => {
+  // Every matching request fails, so React Query's single 5xx retry (see
+  // app/providers.tsx) also receives the error and the UI settles on it.
+  await page.route("**/api/consultations?*", (route) => {
+    const offset =
+      new URL(route.request().url()).searchParams.get("offset") ?? "0";
+
+    if (offset === "0") {
+      return fulfillJson(
+        route,
+        pageBody([consultationRow({ reason: "First page item" })], 0, true),
+      );
+    }
+
+    return fulfillJson(
+      route,
+      {
+        error: {
+          code: "INTERNAL_ERROR",
+          message: "Something went wrong.",
+        },
+      },
+      500,
+    );
+  });
+
+  await signIn(page, STUDENT_A);
+  await expect(page.getByText("First page item")).toBeVisible();
+
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+
+  // The one code -> message map renders the mapped copy (STU-07).
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Something went wrong. Please try again." }),
+  ).toBeVisible();
+  // A failed page must not claim that the list is empty (M1).
+  await expect(page.getByText("No consultations yet.")).toHaveCount(0);
+  await expect(
+    page.getByText("No consultations match these statuses."),
+  ).toHaveCount(0);
+
+  // The pager stays mounted off page 1, so the failure is recoverable.
+  const previous = page.getByRole("button", { name: "Previous", exact: true });
+  await expect(previous).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Next", exact: true }),
+  ).toBeDisabled();
+
+  await previous.click();
+  await expect(page.getByText("Page 1")).toBeVisible();
+  await expect(page.getByText("First page item")).toBeVisible();
+});
+
+test("shows an empty state when there are no consultations (STU-06)", async ({
+  page,
+}) => {
+  await page.route("**/api/consultations?*", (route) =>
+    fulfillJson(route, pageBody([])),
+  );
+
+  await signIn(page, STUDENT_A);
+
+  await expect(page.getByText("No consultations yet.")).toBeVisible();
+  await expect(page.locator("table")).toHaveCount(0);
+  // With no filter there is nothing to clear and no filtered-empty copy.
+  await expect(
+    page.getByText("No consultations match these statuses."),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Clear filters" }),
+  ).toHaveCount(0);
+});
+
+test("offers a way back from a filtered empty list (STU-06)", async ({
+  page,
+}) => {
+  // Answer filtered requests with an empty page, unfiltered with one row.
+  await page.route("**/api/consultations?*", (route) => {
+    const status = new URL(route.request().url()).searchParams.get("status");
+    return fulfillJson(
+      route,
+      pageBody(status ? [] : [consultationRow({ reason: "First page item" })]),
+    );
+  });
+
+  await signIn(page, STUDENT_A);
+  await expect(page.getByText("First page item")).toBeVisible();
+
+  await page.getByRole("checkbox", { name: "Past", exact: true }).click();
+  await expect(
+    page.getByText("No consultations match these statuses."),
+  ).toBeVisible();
+
+  // The header also renders "Clear filters"; use the button in the empty card.
+  await page
+    .getByText("No consultations match these statuses.")
+    .locator("..")
+    .getByRole("button", { name: "Clear filters" })
+    .click();
+
+  await expect(page.getByText("First page item")).toBeVisible();
 });
 
 test("keeps the table inside the viewport on mobile and filters by keyboard (NFR-20)", async ({

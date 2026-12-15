@@ -358,9 +358,31 @@ Validation results:
   mobile; filter and paging verified by hand
 
 ## T12 — Playwright
-Refs: TEST-03, TEST-04
-- [ ] Flow 1 (student lifecycle) passes after `supabase db reset`
-- [ ] Flow 2 (admin and isolation) passes after `supabase db reset`
+Refs: TEST-03, TEST-04, STU-02, STU-03, STU-06, STU-07
+Tests: `tests/e2e/student-lifecycle.spec.ts`, `tests/e2e/admin-isolation.spec.ts`, `tests/e2e/student-dashboard.spec.ts`
+- [x] Flow 1 (student lifecycle) passes after `supabase db reset`
+- [x] Flow 2 (admin and isolation) passes after `supabase db reset`
+- [x] Student pagination interaction is covered by route-mocked E2E: page 1 with `hasMore: true` keeps Next enabled; Next requests `offset=20` and renders page 2 with distinct records; Previous (after a clock jump past `staleTime`) refetches page 1; changing a status filter from page 2 requests `offset=0`; Clear filters restores the unfiltered first page
+- [x] A failing page-2 request shows the mapped error, never claims the list is empty, and Previous restores page 1
+- [x] The student empty states are asserted (unfiltered, filtered, and the in-card Clear filters)
+- [x] Flow 1 cleanup sweeps every `t12.flow1.*` account (including interrupted runs), deletes consultations before the Auth user, always attempts the Auth deletion, and reports failures
+- [x] `README.md` documents the seed accounts (TEST-04) and the pagination test limitation
+
+Notes:
+- Flow 1 signs up a real student, books through the form, re-books the same slot for the conflict message, reschedules it, cancels it and finds the row under the `cancelled` filter — one session, in `America/New_York` for deterministic local→UTC assertions. Flow 2 signs in as the seeded admin (read-only assertions), then as seeded student B, completes and uncompletes Bob's seeded `past` row, and confirms `/admin` redirects to `/dashboard`.
+- Flow 2 deliberately uses student B's `Progress review` row, not student A's `Exam preparation` (which T9's spec toggles), so two files never mutate the same seeded row concurrently.
+- Flow 1 must not leave a third student behind: `supabase/tests/020_rls.test.sql` ("seed: exactly two students") and `tests/services/admin-list.test.ts` (only the seeded students) describe the seed state. A `test.afterAll` hook sweeps every `t12.flow1.*` account through the test-only `SUPABASE_SECRET_KEY` (cleanup only, the same rule as `tests/api/auth.test.ts`): consultations first (no `ON DELETE` cascade), then the Auth user, always attempting the Auth deletion and rethrowing an aggregated error. The sweep is prefix-scoped, so an interrupted run is recovered by the next one, and a dedicated test creates an orphan user plus consultation to prove it.
+- P1–P3 are route-mocked through `page.route("**/api/consultations?*")`, which matches only the list GET because the client always sends `limit`/`offset`. `page.clock.install()` plus `fastForward(31_000)` defeats the 30 s `staleTime`, so Previous proves a real refetch rather than a cache hit. P2 relies on the `retry: 1` for 5xx: every matching request is answered with 500, so the retry sees the same failure.
+- No seed change and no live multi-page E2E: the page size is 20 and the seed has 4 rows for student A, so a real second page would need 21+ seeded rows. The UI interaction is covered by the route-mocked test instead (recorded in the README).
+- Existing tests were not weakened: T9's live single-page paging test and T11's admin paging test are unchanged.
+
+Validation results:
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (18 files, 244 tests)
+- `npx supabase db reset && npx supabase test db`: PASS — 225 assertions
+- `npm run test:e2e`: PASS (42 tests = 12 T11 + 17 T9/T12 student dashboard + 9 T10/T10.1 + 3 T12 flows/cleanup + the existing smoke test)
+- After `npm run test:e2e` with no reset: `npx supabase test db` PASS (225) and `npm test` PASS (244), confirming the Flow 1 teardown
 
 ## T13 — README and clean-clone check
 Refs: DEL-01..03, SEC-23, NFR-05, NFR-14
