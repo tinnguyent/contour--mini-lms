@@ -5,6 +5,7 @@ import { StudentDashboard } from "@/components/student-dashboard";
 import { requireRole } from "@/lib/auth/require-role";
 import { requireUser } from "@/lib/auth/require-user";
 import { ADMIN_PATH, LOGIN_PATH } from "@/lib/auth/routes";
+import { createClient } from "@/lib/supabase/server";
 
 /**
  * Protected student page. The session read is request-time data, so it lives
@@ -25,7 +26,24 @@ async function DashboardContent() {
     redirect(ADMIN_PATH);
   }
 
-  return <StudentDashboard userId={user.id} email={user.email ?? null} />;
+  // BOOK-02: pre-fill the booking form from the student's own profile row
+  // (RLS owner policy), never from user_metadata. This is request-time data
+  // inside the Suspense boundary, so it is never cached or shared.
+  const supabase = await createClient();
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("first_name, last_name")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  return (
+    <StudentDashboard
+      userId={user.id}
+      email={user.email ?? null}
+      firstName={profile?.first_name ?? ""}
+      lastName={profile?.last_name ?? ""}
+    />
+  );
 }
 
 export default function DashboardPage() {

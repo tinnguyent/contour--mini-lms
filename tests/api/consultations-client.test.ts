@@ -4,7 +4,9 @@ import { LOGIN_PATH } from "@/lib/auth/routes";
 import {
   PAGE_SIZE,
   cancelConsultation,
+  createConsultation,
   fetchConsultations,
+  rescheduleConsultation,
   setConsultationCompleted,
 } from "@/lib/api/consultations-client";
 
@@ -186,6 +188,62 @@ describe("consultation mutations (PATCH /api/consultations/{id})", () => {
     await expect(setConsultationCompleted(ID, true)).rejects.toMatchObject({
       status: 409,
       code: "INVALID_STATE",
+    });
+  });
+});
+
+describe("createConsultation (POST /api/consultations)", () => {
+  const INPUT = {
+    firstName: "Alice",
+    lastName: "Nguyen",
+    reason: "Course selection",
+    scheduledAt: "2030-01-01T10:00:00.000Z",
+  };
+
+  it("posts the validated payload as JSON without HTTP caching", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ id: "created" }, 201));
+
+    await createConsultation(INPUT);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("/api/consultations");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({ "Content-Type": "application/json" });
+    expect(JSON.parse(String(init.body))).toEqual(INPUT);
+    expect(init.cache).toBe("no-store");
+  });
+
+  it("maps a slot conflict to SLOT_TAKEN", async () => {
+    fetchMock.mockResolvedValue(errorResponse("SLOT_TAKEN", 409));
+
+    await expect(createConsultation(INPUT)).rejects.toMatchObject({
+      status: 409,
+      code: "SLOT_TAKEN",
+    });
+  });
+});
+
+describe("rescheduleConsultation (PATCH /api/consultations/{id})", () => {
+  const ID = "00000000-0000-4000-8000-000000000101";
+  const ISO = "2030-01-02T10:00:00.000Z";
+
+  it("sends scheduledAt as the only PATCH field", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ id: ID }, 200));
+
+    await rescheduleConsultation(ID, ISO);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe(`/api/consultations/${ID}`);
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(String(init.body))).toEqual({ scheduledAt: ISO });
+  });
+
+  it("surfaces a past/alignment rejection", async () => {
+    fetchMock.mockResolvedValue(errorResponse("SLOT_IN_PAST", 422));
+
+    await expect(rescheduleConsultation(ID, ISO)).rejects.toMatchObject({
+      status: 422,
+      code: "SLOT_IN_PAST",
     });
   });
 });

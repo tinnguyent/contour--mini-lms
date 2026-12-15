@@ -51,3 +51,8 @@ export function canToggleComplete(status: DisplayStatus): boolean {
 export function canCancel(status: DisplayStatus): boolean {
   return status === "upcoming";
 }
+
+/** STU-04 / CONS-02: only upcoming rows can be rescheduled. */
+export function canReschedule(status: DisplayStatus): boolean {
+  return status === "upcoming";
+}
