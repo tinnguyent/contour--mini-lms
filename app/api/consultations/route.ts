@@ -1,8 +1,69 @@
 import { errorResponse, ServiceError } from "@/lib/api/error";
 import { requireRole } from "@/lib/auth/require-role";
 import { requireUser } from "@/lib/auth/require-user";
-import { createConsultationSchema } from "@/lib/schemas/consultations";
-import { createConsultation } from "@/lib/services/consultations";
+import {
+  createConsultationSchema,
+  listConsultationsSchema,
+} from "@/lib/schemas/consultations";
+import {
+  createConsultation,
+  listConsultations,
+} from "@/lib/services/consultations";
+
+/**
+ * GET /api/consultations (T6, STU-01..03, API-30..32).
+ *
+ * Thin handler: authenticate -> authorize -> validate query -> service -> map.
+ * The list is owner-scoped in the service (student_id from the authenticated
+ * user) with RLS as the database backstop. requireUser() reads cookies, so this
+ * handler is dynamic and never caches another user's data.
+ */
+export async function GET(request: Request) {
+  const user = await requireUser();
+  if (!user) {
+    return errorResponse(401, "UNAUTHENTICATED", "Authentication required.");
+  }
+
+  if (!(await requireRole("student"))) {
+    return errorResponse(
+      403,
+      "FORBIDDEN",
+      "Only students can list consultations.",
+    );
+  }
+
+  const url = new URL(request.url);
+  const parsed = listConsultationsSchema.safeParse({
+    status: url.searchParams.get("status") ?? undefined,
+    limit: url.searchParams.get("limit") ?? undefined,
+    offset: url.searchParams.get("offset") ?? undefined,
+  });
+  if (!parsed.success) {
+    return errorResponse(400, "VALIDATION_ERROR", "Invalid query parameters.", {
+      issues: parsed.error.issues.map((issue) => ({
+        path: issue.path.map(String).join("."),
+        message: issue.message,
+      })),
+    });
+  }
+
+  try {
+    const page = await listConsultations(user.id, parsed.data);
+    return Response.json(page, { status: 200 });
+  } catch (error) {
+    if (error instanceof ServiceError) {
+      return errorResponse(
+        error.status,
+        error.code,
+        error.message,
+        error.details,
+      );
+    }
+
+    console.error("GET /api/consultations failed", error);
+    return errorResponse(500, "INTERNAL_ERROR", "Something went wrong.");
+  }
+}
 
 /**
  * POST /api/consultations (T5, API-04).

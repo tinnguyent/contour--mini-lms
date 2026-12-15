@@ -32,6 +32,19 @@ export type ConsultationJson = {
   createdAt: string;
 };
 
+/** API-31 pagination metadata returned by the list endpoints. */
+export type Pagination = {
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+};
+
+/** API-31 list envelope: `{ data: [...], pagination: { ... } }`. */
+export type ConsultationsPage = {
+  data: ConsultationJson[];
+  pagination: Pagination;
+};
+
 /**
  * The single snake_case (database) -> camelCase (API-11) mapper. The generated
  * view type marks `display_status` as nullable even though DATA-20 always yields
