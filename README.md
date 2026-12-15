@@ -643,6 +643,31 @@ Each item below is worth doing only when its condition is met (NFR-05):
 | A deterministic E2E suite: a longer first-render expectation for the admin page, or a pre-warmed dev server. | The suite is expected to gate CI or a release. This is a deliberate test/config change with its own decision record, not something a documentation ticket should hide. |
 | Rate limiting, CAPTCHA, a Content Security Policy, mandatory email confirmation and an admin audit log. | Before the app is exposed to real users (SEC-23); details are in the security notes and the deployment path. |
 
+### CI/CD automation (not implemented)
+
+The repository has no pipeline: every check in this README is run locally, and the
+deployment steps below are manual. A pipeline becomes worthwhile once the project is
+maintained beyond the take-home.
+
+- **CI** — one GitHub Actions workflow on pull requests running `npx tsc --noEmit`,
+  `npm run lint`, `npm test` (Vitest unit/API/integration), `npx supabase test db` and
+  `npm run build`. The job must provision and start a local Supabase stack
+  (`npx supabase start`) before the integration tests and the pgTAP run, because both
+  need Docker-hosted Postgres and Auth. The Playwright suite (`npm run test:e2e`) should
+  become a required check only after the intermittent admin-routing failure above is
+  resolved; a flaky required job blocks unrelated work and trains people to ignore red
+  builds.
+- **CD** — deploy `main` after a merge, with a staging environment ahead of production,
+  per-environment secrets and variables (the two `NEXT_PUBLIC_*` values per Supabase
+  project), `npx supabase db push` as the migration step, and a post-deploy smoke check
+  (the deployed commit, sign-in, `/dashboard` and `/admin`). Migrations here are
+  forward-only, so a rollback means shipping a corrective migration or redeploying the
+  previous build — decide and rehearse that per environment instead of assuming an
+  automatic undo.
+
+This stays out of scope for the submission (SPEC 1.2); the manual path under
+"Production deployment path" remains the documented one.
+
 ## Production deployment path
 
 Nothing here deploys itself: the repo has no Dockerfile, CI pipeline or hosting
