@@ -1,6 +1,6 @@
 # Mini-LMS
 
-A small consultation-booking app for one education provider. Students sign up, book
+A small consultation-booking app for Contour Education. Students sign up, book
 15-minute-aligned consultation slots, then reschedule, cancel or mark them complete.
 Admins get a read-only view of every consultation; nobody else can read across
 students.
@@ -16,6 +16,8 @@ Source documents:
   results recorded for each one.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — every non-obvious decision with a
   one-line reason.
+- [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md) — how the work was done with AI
+  assistance, and which parts a human reviewed and approved.
 
 ## Contents
 
@@ -43,16 +45,39 @@ Source documents:
   (not needed for the unit, service or database tests).
 - **No external accounts** (STACK-07): everything below runs locally. A Supabase
   cloud project is only needed for a deployment.
+- **Git is optional.** It is only needed if you choose to clone the repository instead
+  of using the submitted source archive.
 
 Ports used by the local stack: `3000` (Next.js), `54321` (Supabase API/Auth),
 `54322` (Postgres), `54323` (Studio), `54324` (Mailpit).
 
 ## Setup, run and test commands
 
+The primary way to run this project is the **submitted source archive**: extract it, open
+a terminal in the extracted directory, and follow the steps below. Cloning the Git
+repository is an equivalent alternative. Both paths converge on the same dependency
+installation, Supabase setup, environment configuration, database initialization and
+test commands.
+
+### 1. Get the project
+
+**From the submitted ZIP archive (primary)**
+
+```bash
+unzip <submitted-archive>.zip   # extract it, or use your file manager
+cd <extracted-project-directory>
+```
+
+**From Git (alternative)**
+
 ```bash
 git clone https://github.com/tinnguyent/contour--mini-lms.git
 cd contour--mini-lms
+```
 
+### 2. Install, initialize and run (both paths)
+
+```bash
 npm ci                      # exact locked dependencies
 
 npx supabase start          # first run pulls images; keep Docker running
@@ -65,15 +90,58 @@ npx supabase db reset       # applies supabase/migrations/ + loads supabase/seed
 npm run dev                 # http://localhost:3000
 ```
 
+### 3. Test (both paths)
+
+```bash
+npx tsc --noEmit
+npm run lint
+npm test
+npx supabase test db
+npm run build
+npm run test:e2e
+```
+
 Notes:
 
 - `npx supabase db reset` and `npx supabase test db` target the local stack, so run
   `npx supabase start` first.
-- `npm run dev` serves the starter landing page at `/`. The app itself starts at
+- `npm run dev` serves the public landing page at `/`. The app itself starts at
   `/auth/login` and continues to `/dashboard` (student) or `/admin` (admin).
 - `npx supabase status` prints the values in its "Authentication Keys" table
   (**Publishable** and **Secret** rows). Older CLI versions label them `anon` and
   `service_role`; the variable names below are unchanged.
+- Reset the database before `npm run test:e2e` and reset it again afterwards; the seed
+  state is what the database and integration tests assert (see the test notes below).
+
+### Archive contents
+
+A submission archive should contain:
+
+- the application source and config: `app/`, `components/`, `lib/`, `proxy.ts`,
+  `next.config.ts`, `tsconfig.json`, `package.json`, `package-lock.json`,
+  `eslint.config.mjs`, `postcss.config.mjs`, `tailwind.config.ts`, `components.json`,
+  `vitest.config.ts`, `playwright.config.ts`, `.gitignore`;
+- `supabase/config.jsonc`, `supabase/.gitignore`, `supabase/migrations/`,
+  `supabase/seed.sql` (seed data) and `supabase/tests/`;
+- `tests/`, `docs/` (spec, tickets, decisions, AI workflow), `README.md` and
+  `.env.example`;
+- the AI-assistant rules the work followed: `.clinerules/` and `AGENTS.md`.
+
+It should exclude:
+
+- `.env.local` (local secrets — `.env.example` carries the placeholders instead);
+- `node_modules/` and `.next/` (recreated by `npm ci` and the build);
+- local Supabase CLI state: `supabase/.temp/`;
+- generated files: `next-env.d.ts`, `tsconfig.tsbuildinfo`, `playwright-report/`,
+  `test-results/`;
+- OS metadata such as `.DS_Store`.
+
+Built with Git, the archive contains exactly the tracked files, so the exclusions above
+happen automatically:
+
+```bash
+git archive --format=zip --prefix=contour-mini-lms/ -o contour-mini-lms.zip HEAD
+```
 
 ### Commands
 
@@ -86,7 +154,7 @@ Notes:
 | `npx tsc --noEmit` | TypeScript check; no output on success |
 | `npm test` | Vitest: schemas, services, Route Handlers and live integration tests |
 | `npx supabase test db` | pgTAP database tests from `supabase/tests/` |
-| `npm run test:e2e` | Playwright E2E from `tests/e2e/` |
+| `npm run test:e2e` | Playwright E2E from `tests/e2e/` (see the known E2E limitation below) |
 
 ### Test notes and limitations
 
@@ -94,14 +162,28 @@ Notes:
   `npm run test:e2e` runs Playwright against `npm run dev` and the local Supabase
   stack (Flow 1 also needs the test-only `SUPABASE_SECRET_KEY` from `.env.local` to
   delete the accounts it signs up, including any left by an interrupted run). Run
-  `npx supabase db reset` first so the seeded fixtures exist. The database
-  assertions in `supabase/tests/` and the Vitest integration tests describe that
-  seed state (for example, exactly two students), so run them before
-  `npm run test:e2e` or reset again afterwards.
+  `npx supabase db reset` first so the seeded fixtures exist. The database assertions
+  in `supabase/tests/` and the Vitest integration tests describe that seed state (for
+  example, exactly two students), so run them before the E2E suite or reset again
+  afterwards.
 - The live integration tests run only when all three variables from `.env.local` are
   present; without that file they are skipped and the rest of `npm test` still runs.
 - Playwright starts its own dev server (see `webServer` in `playwright.config.ts`),
   or reuses one already on port 3000 outside CI, and needs Chromium installed.
+- **Known E2E limitation (pre-existing, not fixed by T13).** On this machine the suite
+  is intermittently red in the Playwright test "lands an admin on /admin and keeps them
+  out of /dashboard" (`tests/e2e/admin.spec.ts`): its assertion
+  `getByRole("heading", { name: "All consultations" })` has Playwright's 5 s expectation
+  timeout, and the first `/admin` render on a cold `next dev` can exceed it while routes
+  compile. `admin.spec.ts` is serial, so the nine tests after it are then reported as
+  "did not run". Observed on a freshly reset stack: with Playwright's default five
+  workers the run failed in every attempt (32 passed, 1 failed, 9 not run); with
+  `--workers=2` it passed 42/42 twice **and failed the same assertion twice**, so
+  reducing workers does not reliably resolve it. The spec passes 12/12 when run alone.
+  The identical failure reproduces on `main` (`8851365`) without any T13 change, so it is
+  an environment/timing limitation of this suite, not a product defect and not caused by
+  the documentation work. No test, Playwright configuration or application code was
+  changed to hide it — see `docs/TICKETS.md` for the recorded runs.
 - Student pagination interactions (Next/Previous, the `offset` sent to the API, the
   filter-reset to page 1, a failing later page and the empty states) are covered by
   route-mocked Playwright E2E tests in `tests/e2e/student-dashboard.spec.ts`. A live
@@ -128,8 +210,8 @@ SUPABASE_SECRET_KEY=<Secret>
 
 - The same build runs locally and in production; only the values change (NFR-15).
 - Without the two `NEXT_PUBLIC_*` values the Supabase clients cannot be created: the
-  proxy skips its session refresh (`lib/supabase/proxy.ts`) and the starter's
-  environment warning is shown on `/` (`lib/utils.ts:hasEnvVars`).
+  proxy skips its session refresh (`lib/supabase/proxy.ts`) and the environment-warning
+  component is shown on `/` (`lib/utils.ts:hasEnvVars`).
 - The secret key exists for test setup, verification and cleanup — for example the
   Flow 1 teardown of the student it signs up.
 
@@ -155,10 +237,9 @@ re-enables it.
 ## Assumptions and justifications
 
 - **Display status is derived at read time.** `consultations_with_status` computes
-  `display_status` from `status`, `completed_at` and `scheduled_at > now()` in the
-  DATA-20 precedence order, so no scheduled job has to keep it correct and a row can
-  never report a stale status (DATA-21..23). The trade-off is that the status filter
-  runs against a computed column (see "What would be improved with more time").
+  `display_status` from `status`, `completed_at` and `scheduled_at > now()`, so no
+  scheduled job has to keep a stored value correct and a row can never report a stale
+  status (DATA-20..23). The rationale and the trade-offs are below.
 - **Route Handlers instead of Server Actions.** Consultation operations are HTTP
   endpoints under `app/api/` (STACK-04). One contract serves the browser and the
   tests, failures carry the documented status/code pair, and the whole write surface
@@ -191,6 +272,54 @@ re-enables it.
 - **Admins are read-only.** The admin page renders no create, edit, cancel or
   complete control (ADM-05), and an admin calling a student endpoint gets `403`
   rather than an empty list (A-04).
+
+### Derived display status: computed at read time, not stored
+
+`display_status` is not a column. The view `consultations_with_status` derives it from
+the stored columns in the DATA-20 precedence order:
+
+| Order | `display_status` | Condition on stored columns |
+|---|---|---|
+| 1 | `cancelled` | `status = 'cancelled'` |
+| 2 | `completed` | `completed_at IS NOT NULL` |
+| 3 | `upcoming` | `scheduled_at > now()` |
+| 4 | `past` | otherwise |
+
+**Why derive it instead of persisting it**
+
+- `upcoming` is a function of the clock, not of an event. Persisting it would need a
+  scheduled background job that finds consultations whose start time has passed and
+  flips them to `past`.
+- That job becomes a second source of truth with its own concerns: scheduling, retries,
+  failure recovery, idempotency and clock skew. The specification already keeps
+  time-dependent rules out of `CHECK` constraints for the same reason (DATA-14).
+- A persisted status is stale between two job runs, so the UI could show `upcoming` for
+  a consultation that has already started, or the reverse after a clock change.
+- Deriving at read time makes every response reflect the database clock at query time
+  and needs no reconciliation step at all (DATA-23). `now()` also stays the single
+  definition of "past" for the API, the trigger and the view.
+- The view is a plain view with `security_invoker = true` (DATA-21, DATA-22). It adds a
+  column; it does not widen access, and the caller's RLS policies on `consultations`
+  still decide which rows are visible.
+
+**Trade-offs, stated plainly**
+
+- The value is evaluated per row on every read: a `CASE` over `status`, `completed_at`
+  and `now()` instead of a stored column lookup.
+- The status filter (`?status=upcoming,past`) therefore runs against a computed
+  expression, so it cannot use a plain index on a stored column; on a large table that
+  filter becomes the expensive part of the list query.
+- A computed value cannot be indexed directly.
+- If the data set grows to where that matters, the filter can be translated into
+  predicates on stored columns (`status`, `completed_at`, `scheduled_at`) with the same
+  semantics and a different plan, measured against realistic volumes (NFR-05).
+
+**Why this is appropriate for the MVP** — consultations are created, rescheduled,
+cancelled and completed only through the API, the list is paginated, and the MVP has no
+scheduler or worker infrastructure to maintain a stored copy. This is a deliberate
+trade for correctness with less moving machinery, not a claim that a derived status is
+always better: a read-heavy reporting workload, or a table large enough that the
+status filter dominates query time, would justify the stored-column predicates above.
 
 ## Implementation and architecture
 
@@ -238,25 +367,58 @@ proxy.ts                              Next.js 16 request proxy (session refresh)
 
 ### The two request paths to the database
 
-```text
-A. Server path (all consultation data)
-   Browser --fetch('/api/...')--> Route Handler
-     requireUser()  -> supabase.auth.getUser()            (API-02)
-     requireRole()  -> is_admin() / is_student() RPC       (ROLE-06, ROLE-07)
-     Zod schemas    -> lib/services/consultations.ts
-     supabase-js    -> PostgREST / RPC as the signed-in user; RLS applies
+```mermaid
+flowchart TB
+  subgraph Browser["Browser — untrusted"]
+    UI["React UI<br/>auth pages · /dashboard · /admin"]
+  end
 
-B. Direct path (authentication, and anything a user chooses to call)
-   Browser --supabase-js--> Supabase Auth + PostgREST
-     publishable key + the user's JWT
-     grants, RLS, CHECKs, the lifecycle trigger and the RPCs decide the result
+  subgraph App["Next.js 16 App Router — trusted server code"]
+    Proxy["proxy.ts<br/>session refresh · page redirects"]
+    Pages["Server Components<br/>requireUser() · requireRole()"]
+    Routes["Route Handlers<br/>/api/consultations<br/>/api/consultations/{id}<br/>/api/admin/consultations"]
+  end
+
+  subgraph Supabase["Supabase"]
+    Auth["Auth<br/>email + password sessions"]
+    PostgREST["PostgREST<br/>Data API for tables and views"]
+    RPCs["SQL functions<br/>create_consultation · reschedule_consultation"]
+    subgraph PG["PostgreSQL"]
+      Tables["Tables<br/>profiles · consultations"]
+      View["View consultations_with_status<br/>security_invoker = true"]
+      Rules["RLS policies · grants · CHECK constraints<br/>lifecycle trigger · is_admin() / is_student()"]
+    end
+  end
+
+  UI -- "path B: publishable key + user JWT" --> PostgREST
+  UI -- "sign up · sign in · sign out" --> Auth
+  UI -- "path A: fetch() with the session cookie" --> Proxy
+  Proxy --> Pages
+  Proxy --> Routes
+  Pages -- "supabase-js (server, cookies)" --> PostgREST
+  Routes -- "supabase-js (server, cookies)" --> PostgREST
+  Routes -- "RPC" --> RPCs
+  PostgREST --> Tables
+  PostgREST --> View
+  RPCs --> Tables
+  Rules -- "guards reads and writes" --> Tables
+  Rules -- "applies to the base table" --> View
 ```
 
-The app uses path B only for authentication (`lib/supabase/client.ts` in the sign-up,
-login and password forms, the logout button and the auth-state subscription).
-Consultation reads and writes always take path A. Path B remains open to anyone with
-the public key and a JWT, which is why the database — not the API — carries the
-business rules.
+- **Path A — server (all consultation data).** The browser calls a Route Handler with
+  its session cookie. The handler authenticates with `requireUser()` (`getUser()`),
+  authorises with `requireRole()` (`is_admin()`/`is_student()`), validates with Zod,
+  runs the rule in `lib/services/`, and then calls PostgREST or a SQL function as the
+  signed-in user, so RLS applies to every statement.
+- **Path B — direct.** The browser can call Supabase itself with the publishable key and
+  the user's JWT. The app uses this path only for authentication
+  (`lib/supabase/client.ts` in the sign-up, login and password forms, the logout button
+  and the auth-state subscription); consultation reads and writes always take path A.
+  Path B stays available to any user, which is why the database — not the API — carries
+  the business rules.
+- **The trust boundary is the browser.** Both paths start with the same public
+  credentials, so the policies, constraints, trigger and functions guard them equally;
+  the API layer adds precise error codes, not the security model (SEC-01).
 
 `proxy.ts` (Next.js 16's replacement for `middleware.ts`) refreshes the Supabase
 session on every non-asset request with `getClaims()` (AUTH-07) and redirects
@@ -333,6 +495,44 @@ requires a migration and a deploy. It cannot be done from an admin UI.
 
 Everything below lives in the `public` schema and is created by
 `supabase/migrations/` — nothing is configured only in Studio (SEC-04a).
+
+### Entity relationships
+
+```mermaid
+erDiagram
+  AUTH_USERS ||--|| PROFILES : "one profile per user"
+  PROFILES ||--o{ CONSULTATIONS : "owns"
+
+  AUTH_USERS {
+    uuid id PK "managed by Supabase Auth"
+  }
+  PROFILES {
+    uuid id PK "references auth.users(id), ON DELETE CASCADE"
+    text email
+    text first_name "btrim length 1-100"
+    text last_name "btrim length 1-100"
+    user_role role "default student"
+    timestamptz created_at
+  }
+  CONSULTATIONS {
+    uuid id PK "gen_random_uuid()"
+    uuid student_id FK "references profiles(id), no cascade"
+    text first_name "snapshot"
+    text last_name "snapshot"
+    text reason "btrim length 1-500"
+    timestamptz scheduled_at "15-minute aligned, stored in UTC"
+    consultation_status status "default scheduled"
+    timestamptz completed_at "nullable, database-controlled"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+```
+
+`auth.users` is Supabase-managed, so only its key column is shown. The enums behind the
+two typed columns are `user_role` (`student`, `admin`) and `consultation_status`
+(`scheduled`, `cancelled`). Indexes, policies, grants, triggers and functions are listed
+in the object table below rather than in the diagram: they constrain the data, they are
+not entities.
 
 | Object | Purpose |
 |---|---|
@@ -411,28 +611,37 @@ npx supabase gen types typescript > lib/database.types.ts
 
 ## What would be improved with more time
 
-These are the items in SPEC NFR-05, each with the reason it matters:
+Three things are kept deliberately separate here: what is **implemented** (see
+[What is implemented](#what-is-implemented)), what is a **known limitation** of the
+MVP, and what would be an **improvement under a stated condition**. The last two are
+not bugs.
 
-- **Keyset pagination** instead of `offset`, which slows down with the page number and
-  can repeat or skip rows when data changes between page loads.
-- **Translating status filters into conditions on stored columns** (`status`,
-  `completed_at`, `scheduled_at`) instead of filtering the view's computed
-  `display_status`, which cannot use a plain index on a large table.
-- **Rate limiting** for the auth and write endpoints (also a SEC-23 gap).
-- **Partitioning or archiving by `scheduled_at`**, because old consultations are
-  rarely read but grow without bound.
-- **A read replica for admin queries**, so the all-students list cannot compete with
-  student writes.
-- **The role as a JWT custom claim** instead of a `profiles` lookup per request, once
-  the RLS helpers dominate query cost. (Today `is_admin()` and `is_student()` are
-  called as `(select ...)` initplans, which already caches each evaluation per
-  statement.)
-- **A `user_roles` table** if a user ever needs more than one role — see "Extending
-  RBAC".
+### Known limitations (accepted for this MVP)
 
-Beyond scalability: CAPTCHA, a CSP, email confirmation in production and an admin
-audit log (SEC-23), plus profile editing and notification emails, which SPEC 1.2 puts
-out of scope.
+| Limitation | Why it is acceptable now | Where it is explained |
+|---|---|---|
+| The status filter runs on the computed `display_status`, so it is not index-backed. | The table is small, the list is paginated, and every filter value is bounded (API-30..32). | [Derived display status](#derived-display-status-computed-at-read-time-not-stored) |
+| Paging uses `offset`, which costs more at depth and can repeat or skip rows when data changes between page loads. | Each student has only a handful of consultations, so deep offsets are unlikely in practice. | API-30..31 |
+| The live multi-page journey is covered by route-mocked E2E, not a real second page. | A real page 2 needs 21+ seeded rows (page size 20), which would make every other suite depend on a large fixture. | Test notes above |
+| The Playwright E2E suite is intermittently red on this machine in the admin-routing test's `getByRole("heading", { name: "All consultations" })` assertion (5 s first-render expectation while `next dev` compiles routes); fewer workers do not reliably fix it. | Pre-existing and reproducible on `main`; no assertion was weakened and the spec passes 12/12 when run alone. | Test notes above |
+| CSRF protection is the `Content-Type: application/json` guard only. | Writes are cookie-authenticated and always validated; a token scheme needs a decision about where to store it. | API-23 note, SEC-23 |
+| No CI pipeline, Dockerfile or hosting configuration is committed. | SPEC 1.2 puts production infrastructure out of scope; the deployment path is documented instead. | [Production deployment path](#production-deployment-path) |
+| No admin write path, user administration, profile editing or notifications. | Explicitly out of scope (SPEC 1.2), not missing features. | Security notes |
+
+### Conditional future improvements
+
+Each item below is worth doing only when its condition is met (NFR-05):
+
+| Improvement | Adopt when |
+|---|---|
+| Translate the status filter into predicates on stored columns (`status`, `completed_at`, `scheduled_at`), keeping the same display-status semantics. | The consultations table is large enough that filtering on the computed column dominates list latency — measure with realistic volumes first. |
+| Keyset pagination instead of `offset`. | Users page deep into the list, or `offset` scans become visible in query timings. |
+| Partitioning or archiving by `scheduled_at`. | Old consultations stop being read but keep growing the table. |
+| A read replica for admin queries. | The all-students list starts competing with student writes. |
+| The role as a JWT custom claim instead of a `profiles` lookup per request. | The RLS helpers dominate query cost. Today `is_admin()`/`is_student()` run as `(select ...)` initplans, so each evaluation is already cached per statement. |
+| A `user_roles` table plus a permissions model. | A user needs more than one role, roles need per-role permissions, or assignments must be managed at runtime — see [Extending RBAC](#extending-rbac). |
+| A deterministic E2E suite: a longer first-render expectation for the admin page, or a pre-warmed dev server. | The suite is expected to gate CI or a release. This is a deliberate test/config change with its own decision record, not something a documentation ticket should hide. |
+| Rate limiting, CAPTCHA, a Content Security Policy, mandatory email confirmation and an admin audit log. | Before the app is exposed to real users (SEC-23); details are in the security notes and the deployment path. |
 
 ## Production deployment path
 
@@ -473,6 +682,7 @@ intended path is:
 
 ---
 
-Built from the [Next.js + Supabase `with-supabase` starter](https://github.com/vercel/next.js/tree/canary/examples/with-supabase).
-Its landing page and tutorial components are still served at `/`.
-
+Started from the Next.js + Supabase
+[`with-supabase` starter](https://github.com/vercel/next.js/tree/canary/examples/with-supabase).
+The public landing page at `/` is still that template's tutorial page; the application
+itself lives under `/auth`, `/dashboard` and `/admin`.
