@@ -320,7 +320,7 @@ Notes:
   that mirrors the T9 dashboard structure: TanStack Query holds server state,
   `useState` holds only the status filter and paging offset. It imports no
   mutation function and renders no Actions column, checkbox or booking button
-  (ADM-05); the only button is Logout.
+  (ADM-05); the only non-paging button is Logout.
 - Rows come from T8's `GET /api/admin/consultations` through one client helper,
   `fetchAdminConsultations`, which shares the API-30/32 query builder with the
   student list. A separate query-key namespace
@@ -349,10 +349,10 @@ Notes:
 Validation results:
 - `npx tsc --noEmit`: PASS
 - `npm run lint`: PASS
-- `npm test`: PASS (18 files, 243 tests; 10 new client tests)
+- `npm test`: PASS (18 files, 244 tests; 11 new client tests)
 - `npm run build`: PASS (Cache Components; `/admin` is partial prerender, API routes dynamic)
 - `npx supabase db reset`: PASS
-- `npm run test:e2e`: PASS (35 tests = 12 T11 + 23 T9/T10/T10.1 + the smoke test)
+- `npm run test:e2e`: PASS (35 tests = 12 T11 + 23 existing tests, including the smoke test)
 - Manual QA: admin page at 1280 and 375 px (screenshots); four columns with
   name, email, reason, time and status; zero page-level horizontal overflow on
   mobile; filter and paging verified by hand

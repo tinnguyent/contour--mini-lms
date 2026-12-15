@@ -102,6 +102,7 @@ function isAdminConsultationJson(
     typeof value.lastName === "string" &&
     typeof value.reason === "string" &&
     typeof value.scheduledAt === "string" &&
+    !Number.isNaN(Date.parse(value.scheduledAt)) &&
     (value.status === "scheduled" || value.status === "cancelled") &&
     (value.completedAt === null || typeof value.completedAt === "string") &&
     isDisplayStatus(

@@ -361,6 +361,18 @@ describe("fetchAdminConsultations (GET /api/admin/consultations)", () => {
     ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
   });
 
+  it("rejects an unparseable scheduledAt so the table cannot throw while rendering", async () => {
+    // A date string passes a type-only check but makes
+    // Intl.DateTimeFormat.format() throw, so it must be rejected here.
+    fetchMock.mockResolvedValue(
+      jsonResponse(pageBody([adminRow({ scheduledAt: "not-a-date" })])),
+    );
+
+    await expect(
+      fetchAdminConsultations({ statuses: [], limit: PAGE_SIZE, offset: 0 }),
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+  });
+
   it("rejects a row with an unknown display status", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(pageBody([adminRow({ displayStatus: "bogus" })])),

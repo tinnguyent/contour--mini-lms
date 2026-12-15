@@ -117,6 +117,15 @@ test("lists every student's consultations read-only in ascending order (ADM-01..
   await expect(bob).toContainText("Bob Tran");
   await expect(bob).toContainText("student.b@example.com");
 
+  // ADM-01: the display status is rendered for the known rows. Columns are
+  // When (0), Student (1), Reason (2), Status (3). "Course selection" is
+  // upcoming and "Study plan" is cancelled in the seed; neither is mutated by
+  // the other specs.
+  await expect(alice.locator("td").nth(3)).toHaveText("Upcoming");
+  await expect(row(page, /Study plan/).locator("td").nth(3)).toHaveText(
+    "Cancelled",
+  );
+
   // ADM-02: rows are ordered by scheduled_at ascending.
   const times = await page
     .locator("tbody time")
@@ -247,12 +256,37 @@ test("offers a way back from a filtered empty list", async ({ page }) => {
   await expect(row(page, /Course selection/)).toBeVisible();
 });
 
-test("pages through the admin list (ADM-02, API-31)", async ({ page }) => {
-  const requestedOffsets: string[] = [];
+test("pages through the admin list and resets paging when filtering (ADM-02, ADM-04, API-31)", async ({
+  page,
+}) => {
+  // A controllable clock lets the cached first page become stale (>30s), so
+  // returning to it really refetches instead of relying on arbitrary sleeps.
+  await page.clock.install();
+
+  const requests: Array<{ offset: string; status: string | null }> = [];
   await page.route("**/api/admin/consultations*", (route) => {
     const url = new URL(route.request().url());
     const offset = url.searchParams.get("offset") ?? "0";
-    requestedOffsets.push(offset);
+    const status = url.searchParams.get("status");
+    requests.push({ offset, status });
+
+    if (status === "cancelled") {
+      return fulfillJson(
+        route,
+        pageBody(
+          [
+            adminRow({
+              id: "00000000-0000-4000-8000-000000000103",
+              reason: "Filtered page item",
+              status: "cancelled",
+              displayStatus: "cancelled",
+            }),
+          ],
+          0,
+          false,
+        ),
+      );
+    }
 
     return fulfillJson(
       route,
@@ -283,25 +317,56 @@ test("pages through the admin list (ADM-02, API-31)", async ({ page }) => {
   await signIn(page, ADMIN);
   await page.waitForURL("**/admin");
 
-  await expect(page.getByText("Page 1")).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Previous", exact: true }),
-  ).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: "Next", exact: true }),
-  ).toBeEnabled();
+  const previous = page.getByRole("button", { name: "Previous", exact: true });
+  const next = page.getByRole("button", { name: "Next", exact: true });
 
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Page 1")).toBeVisible();
+  await expect(page.getByText("First page item")).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeEnabled();
+
+  await next.click();
 
   await expect(page.getByText("Second page item")).toBeVisible();
   await expect(page.getByText("Page 2")).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Previous", exact: true }),
-  ).toBeEnabled();
-  await expect(
-    page.getByRole("button", { name: "Next", exact: true }),
-  ).toBeDisabled();
-  expect(requestedOffsets).toContain("20");
+  await expect(previous).toBeEnabled();
+  await expect(next).toBeDisabled();
+  expect(requests.some((request) => request.offset === "20")).toBe(true);
+
+  // M3: Previous returns to page 1 and refetches it (the cached page is stale
+  // after the clock jump), so an offset=0 request is made again.
+  await page.clock.fastForward(31_000);
+  await previous.click();
+
+  await expect(page.getByText("Page 1")).toBeVisible();
+  await expect(page.getByText("First page item")).toBeVisible();
+  await expect(previous).toBeDisabled();
+  expect(
+    requests.filter(
+      (request) => request.status === null && request.offset === "0",
+    ).length,
+  ).toBeGreaterThanOrEqual(2);
+
+  // M4: from page 2, changing the filter must reset the query to offset 0.
+  await next.click();
+  await expect(page.getByText("Page 2")).toBeVisible();
+  await page.getByRole("checkbox", { name: "Cancelled", exact: true }).click();
+
+  await expect(page.getByText("Page 1")).toBeVisible();
+  await expect(page.getByText("Filtered page item")).toBeVisible();
+  await expect(page.getByText("Second page item")).toHaveCount(0);
+  const filteredRequests = requests.filter(
+    (request) => request.status === "cancelled",
+  );
+  expect(filteredRequests.length).toBeGreaterThanOrEqual(1);
+  expect(filteredRequests.every((request) => request.offset === "0")).toBe(
+    true,
+  );
+
+  // Clearing the filter also returns to the unfiltered first page.
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.getByText("Page 1")).toBeVisible();
+  await expect(page.getByText("First page item")).toBeVisible();
 });
 
 test("keeps the table inside the viewport on mobile and filters by keyboard (NFR-20)", async ({
