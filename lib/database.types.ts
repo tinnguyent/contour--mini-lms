@@ -65,7 +65,12 @@ isOneToOne: false
                 }
           }
           Functions: {
-            "is_admin":
+            "create_consultation":
+{ Args: { "p_first_name": string,"p_last_name": string,"p_reason": string,"p_scheduled_at": string }; Returns: {
+              "consultation_id": string,"outcome": string
+            }[]
+                           },
+"is_admin":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "is_student":
