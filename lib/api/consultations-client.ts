@@ -1,6 +1,7 @@
 import type { ConsultationsPage, DisplayStatus } from "@/lib/api/consultations";
 import { ApiError, isApiErrorCode, type ApiErrorCode } from "@/lib/api/error";
 import { LOGIN_PATH } from "@/lib/auth/routes";
+import type { CreateConsultationInput } from "@/lib/schemas/consultations";
 
 /** API-30: the list endpoints default to (and this UI uses) 20 rows per page. */
 export const PAGE_SIZE = 20;
@@ -114,6 +115,23 @@ export async function fetchConsultations(
   return body;
 }
 
+/**
+ * POST /api/consultations (BOOK-01). The server returns the created
+ * consultation, but the list query is invalidated instead of copying that
+ * response into state, so the body is not parsed here.
+ */
+export async function createConsultation(
+  input: CreateConsultationInput,
+): Promise<void> {
+  const response = await request("/api/consultations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    cache: "no-store",
+  });
+  await handleResponse(response);
+}
+
 /** PATCH /api/consultations/{id}; the response body is not needed by the UI. */
 async function patchConsultation(
   id: string,
@@ -142,4 +160,12 @@ export async function setConsultationCompleted(
 /** Cancels an upcoming consultation. Cancellation is irreversible (CONS-03). */
 export async function cancelConsultation(id: string): Promise<void> {
   await patchConsultation(id, { status: "cancelled" });
+}
+
+/** Reschedules an upcoming consultation to a new 15-minute slot (BOOK-06). */
+export async function rescheduleConsultation(
+  id: string,
+  scheduledAt: string,
+): Promise<void> {
+  await patchConsultation(id, { scheduledAt });
 }

@@ -4,6 +4,7 @@ import type { DisplayStatus } from "@/lib/api/consultations";
 import {
   STATUS_ORDER,
   canCancel,
+  canReschedule,
   canToggleComplete,
   formatScheduledAt,
   statusLabel,
@@ -69,6 +70,18 @@ describe("status helpers (STU-02, STU-04)", () => {
     };
     for (const status of STATUS_ORDER) {
       expect(canCancel(status)).toBe(table[status]);
+    }
+  });
+
+  it("allows reschedule only for upcoming rows", () => {
+    const table: Record<DisplayStatus, boolean> = {
+      upcoming: true,
+      past: false,
+      completed: false,
+      cancelled: false,
+    };
+    for (const status of STATUS_ORDER) {
+      expect(canReschedule(status)).toBe(table[status]);
     }
   });
 });

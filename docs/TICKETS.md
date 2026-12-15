@@ -57,60 +57,168 @@ Validation results:
 - `npm run lint`: PASS
 - `npm test`: PASS (1 test)
 
-## T4 — Auth, route protection, sign-up  🔒 auth
+## T4 — Auth, route protection, sign-up  ✅ DONE  🔒 auth
 Refs: AUTH-01..06, ROLE-02, DATA-01..04, SEC-21, API-02, A-03, A-07, A-08, TEST-06
-Tests: `tests/api/auth.test.ts`
-- [ ] Sign-up with `role: "admin"` in metadata creates a `student`
-- [ ] Sign-up with a blank name fails and leaves no `auth.users` row
-- [ ] Sign-up form requires email, password, first and last name; no role field
-- [ ] Student lands on `/dashboard`, admin on `/admin`; each is redirected away from the other's page
-- [ ] Anonymous page request redirects to `/auth/login`
-- [ ] Anonymous `/api/**` request gets **401 JSON** (API-20 shape), not the template's redirect
-- [ ] `requireUser()` uses `getUser()`; `requireRole()` is the only role check in the app layer
-- [ ] Logout works for both roles; template `/protected` references removed
+Tests: `tests/api/auth.test.ts`, `tests/schemas/signup.test.ts`
+- [x] Sign-up with `role: "admin"` in metadata creates a `student`
+- [x] Sign-up with a blank name fails and leaves no `auth.users` row
+- [x] Sign-up form requires email, password, first and last name; no role field
+- [x] Student lands on `/dashboard`, admin on `/admin`; each is redirected away from the other's page
+- [x] Anonymous page request redirects to `/auth/login`
+- [x] Anonymous `/api/**` request gets **401 JSON** (API-20 shape), not the template's redirect
+- [x] `requireUser()` uses `getUser()`; `requireRole()` is the only role check in the app layer
+- [x] Logout works for both roles; template `/protected` references removed
 
-## T5 — POST /api/consultations  🔒 API
+- Note (no migration): the existing `on_auth_user_created` trigger already creates the profile and
+  hard-codes `role = 'student'`, so T4 reused it unchanged. Role escalation through sign-up metadata
+  is impossible and is asserted by the live integration test.
+- Note (auth/role/proxy): `requireUser()` returns the user from `supabase.auth.getUser()` (never
+  `getSession()`); `requireRole()` delegates to the `is_admin()`/`is_student()` RPCs, fails closed
+  (false on error or any non-`true` result), and runs only after authentication. The proxy keeps the
+  Supabase SSR `getClaims()` session refresh and redirects only the `/dashboard` and `/admin` pages;
+  `/api/**` is never redirected, so Route Handlers answer with the API-20 401 (the literal HTTP 401
+  is confirmed once a route exists — verified with `POST /api/consultations` in T5).
+- Note (routing + validation): login lands on `/dashboard` and an admin is bounced to `/admin` by that
+  page's role check (a non-admin on `/admin` goes to `/dashboard`); the template `/protected` route
+  and the misleading `sign-up-success` page were removed. Sign-up is validated by a shared Zod schema
+  (`lib/schemas/signup.ts`) with trimmed, non-empty names; the database trigger and `CHECK`
+  constraints remain the final authority (STACK-06).
+
+Validation results:
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (3 files, 21 tests; `tests/api/auth.test.ts` unit + live Supabase integration, `tests/schemas/signup.test.ts` covers trimming, length, email and password)
+- `npm run build`: PASS (Next.js 16.5.1; `/dashboard` and `/admin` render as partial prerender)
+- Browser check: student → `/dashboard` (blocked from `/admin`); admin → `/admin` (blocked from `/dashboard`)
+
+## T5 — POST /api/consultations  ✅ DONE  🔒 API
 Refs: API-01, API-03..05, API-11, API-20..23, CONS-01, CONS-05, BOOK-03, SEC-11, SEC-20, NFR-04
-Tests: `tests/api/consultations-create.test.ts`
-- [ ] 201 with the API-11 shape (camelCase)
-- [ ] 401 anonymous, 403 admin
-- [ ] 400 for malformed JSON, missing/extra fields (including `studentId`), length limits
-- [ ] 422 `SLOT_IN_PAST`; 422 `SLOT_NOT_ALIGNED` (also for non-zero seconds or milliseconds)
-- [ ] 409 `SLOT_TAKEN` only for `consultations_student_scheduled_at_unique`
-- [ ] Two concurrent identical requests: exactly one 201 and one 409
-- [ ] Zod trimming matches `btrim()` (spaces only, not `String.trim()`); length counts code points (`[...s].length`)
-- [ ] Error bodies contain no SQL or table names
-- [ ] Suggested (not in spec): reject non-`application/json` bodies, as a CSRF safeguard for cookie-authenticated routes
+Tests: `tests/api/consultations-create.test.ts`, `tests/services/consultations.test.ts`, `tests/schemas/consultations.test.ts`, `supabase/tests/040_create_consultation_rpc.test.sql`
+- [x] 201 with the API-11 shape (camelCase)
+- [x] 401 anonymous, 403 admin
+- [x] 400 for malformed JSON, missing/extra fields (including `studentId`), length limits
+- [x] 422 `SLOT_IN_PAST`; 422 `SLOT_NOT_ALIGNED` (also for non-zero seconds or milliseconds)
+- [x] 409 `SLOT_TAKEN` only for `consultations_student_scheduled_at_unique`
+- [x] Two concurrent identical requests: exactly one 201 and one 409
+- [x] Zod trimming matches `btrim()` (spaces only, not `String.trim()`); length counts code points (`[...s].length`)
+- [x] Error bodies contain no SQL or table names
+- [x] Suggested (not in spec): reject non-`application/json` bodies, as a CSRF safeguard for cookie-authenticated routes
 
-Note (API-22a): PostgREST returns the constraint name inside `error.message`, not as a separate field. Match `code === '23505'` **and** that exact name. Confirm on the local stack and record in DECISIONS.
-Trigger codes: `CL001` → 409 `INVALID_STATE`, `CL002` → 422 `SLOT_IN_PAST`.
+- Note (API-22a): the slot conflict is identified by a database-side result, never by error
+  text. `public.create_consultation` (migration `20261215000005`) is `SECURITY INVOKER`, with an
+  empty `search_path`, derives `student_id` from `auth.uid()`, and inserts with
+  `ON CONFLICT (student_id, scheduled_at) WHERE status = 'scheduled' DO NOTHING`, so the partial
+  unique index `consultations_student_scheduled_at_unique` is the conflict arbiter. A suppressed
+  conflict returns the structured `slot_taken` outcome → `409 SLOT_TAKEN`; any other unique
+  violation is not suppressed, propagates, and maps to `INTERNAL_ERROR`, so a raw `23505` is never
+  treated as a slot conflict in the app layer. `EXECUTE` is revoked from `public`/`anon` and
+  granted to `authenticated`; RLS and the lifecycle trigger still apply.
+- Note (trigger codes): `CL001` → 409 `INVALID_STATE`, `CL002` → 422 `SLOT_IN_PAST`. The service
+  re-checks the time rules first (SEC-11) and maps these codes for the validation→insert race.
+- Note (timestamp precision): `scheduledAt` must be ISO 8601 with an explicit timezone;
+  sub-millisecond digits must be zero (`.000001` → `400`, never rounded to `.000`), and non-zero
+  seconds/milliseconds are `422 SLOT_NOT_ALIGNED` (never rounded).
+- Note (content-type): `POST` requires `Content-Type: application/json` (else `400
+  VALIDATION_ERROR`) — an extra safeguard for a cookie-authenticated write route, not complete
+  CSRF protection (see DECISIONS).
 
-## T6 — GET /api/consultations  🔒 API
+Validation results:
+- `npx supabase db reset`: PASS (5 migrations + seed)
+- `npx supabase test db`: PASS — 209 assertions (010: 89, 020: 59, 030: 47, 040: 14)
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (6 files, 74 tests; includes live Supabase integration and the concurrent double-booking case)
+
+## T6 — GET /api/consultations  ✅ DONE  🔒 API
 Refs: STU-01..03, API-05, API-30..32, NFR-01, A-04, A-05
-Tests: `tests/api/consultations-list.test.ts`
-- [ ] Only own rows, `scheduled_at` ascending (add `id` as tie-breaker for stable paging)
-- [ ] Default `limit=20`, `offset=0`; `limit` > 50 or < 1, negative offset, non-integer → 400
-- [ ] `status=upcoming,cancelled` filters on `display_status`; unknown value → 400; empty selection = all
-- [ ] `hasMore` from `limit + 1` rows, no count query
-- [ ] 401 anonymous, 403 admin
-- [ ] Generated view types are nullable: map through one parser, no scattered `!`
+Tests: `tests/api/consultations-list.test.ts`, `tests/services/consultations-list.test.ts`, `tests/schemas/consultations-list.test.ts`
+- [x] Only own rows, `scheduled_at` ascending (add `id` as tie-breaker for stable paging)
+- [x] Default `limit=20`, `offset=0`; `limit` > 50 or < 1, negative offset, non-integer → 400
+- [x] `status=upcoming,cancelled` filters on `display_status`; unknown value → 400; empty selection = all
+- [x] `hasMore` from `limit + 1` rows, no count query
+- [x] 401 anonymous, 403 admin
+- [x] Generated view types are nullable: map through one parser, no scattered `!`
 
-## T7 — PATCH /api/consultations/{id}  🔒 API
+- Note (ownership): the list is owner-scoped twice — an explicit `student_id` filter derived only
+  from `requireUser()` (API-03) plus the `consultations_with_status` view's RLS owner policy as the
+  database backstop. Admins get `403` before any query (API-05, A-04).
+- Note (pagination/ordering): rows are ordered `scheduled_at ASC, id ASC`; the service requests
+  `limit + 1` rows via the inclusive `range(offset, offset + limit)` and derives `hasMore` with no
+  count query (API-31).
+- Note (query validation, API-30/32): integers are matched as decimal-digit strings (`^\d+$`) before
+  conversion; `limit` defaults to 20 and is bounded 1–50; `offset` defaults to 0 and must be a
+  non-negative safe integer, and `offset + limit` must also stay a safe integer (otherwise `400`) so
+  an unsafe PostgREST range endpoint never reaches the service. `status` is comma-separated and
+  trimmed; empty tokens are dropped (empty selection = all) and any unknown value is `400`.
+- Note (nullable view type): the generated view marks `display_status` as `string | null`; it is
+  narrowed in exactly one place (`toConsultationJson`), with no `!`.
+- Note (handler/caching): the handler reads query parameters via `new URL(request.url).searchParams`,
+  reuses the single `errorResponse()`/`ServiceError` mapping, and stays dynamic under Cache
+  Components (reads `getUser()`/cookies) — no user-specific caching (NFR-06).
+
+Validation results:
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (9 files, 105 tests; includes live Supabase service integration)
+- `npm run build`: PASS (`/api/consultations` rendered dynamic)
+
+## T7 — PATCH /api/consultations/{id}  ✅ DONE  🔒 API
 Refs: API-06, API-10, CONS-02..04, CONS-06, SEC-11, lifecycle table (section 5)
 Tests: `tests/api/consultations-update.test.ts`
-- [ ] Accepts exactly one of the three bodies; anything else → 400
-- [ ] Table-driven test: each action × each display status gives the result in section 5
-- [ ] Repeated complete returns 200 with the same `completedAt`
-- [ ] Unknown id, non-UUID id or another student's id → 404 (decide non-UUID: 404, record it)
-- [ ] Reschedule into own occupied slot → 409 `SLOT_TAKEN`; past → 422; misaligned → 422
-- [ ] Zero rows updated → 404, never a silent 200
+- [x] Accepts exactly one of the three bodies; anything else → 400
+- [x] Table-driven test: each action × each display status gives the result in section 5
+- [x] Repeated complete returns 200 with the same `completedAt`
+- [x] Unknown id, non-UUID id or another student's id → 404 (decide non-UUID: 404, record it)
+- [x] Reschedule into own occupied slot → 409 `SLOT_TAKEN`; past → 422; misaligned → 422
+- [x] Zero rows updated → 404, never a silent 200
 
-## T8 — GET /api/admin/consultations  🔒 API
+- Note (non-UUID id): a path id that is not a well-formed UUID is `404 NOT_FOUND`, not `400`;
+  it is validated with generic UUID syntax (8-4-4-4-12 hex shape, no RFC-4122 version/variant
+  check). Recorded in DECISIONS.
+- Note (reschedule RPC, API-22a): reschedule goes through a dedicated
+  `public.reschedule_consultation` RPC (`SECURITY INVOKER`, empty `search_path`, `student_id`
+  from `auth.uid()`). On a unique violation it reads `GET STACKED DIAGNOSTICS … CONSTRAINT_NAME`
+  and returns the structured `slot_taken` outcome **only** for
+  `consultations_student_scheduled_at_unique`; any other unique violation is re-raised →
+  `INTERNAL_ERROR`, so a raw `23505` is never mapped to `SLOT_TAKEN` in the app layer.
+  Cancel/complete/uncomplete stay direct updates (no unique conflict possible on those columns).
+- Note (section 5 no-ops): the trigger treats "cancel a cancelled row" and "uncomplete a
+  non-completed row" as silent no-ops, but §5 marks them "no", so the API pre-check returns
+  `409 INVALID_STATE` (SEC-11). "Complete a completed row" is an explicit API no-op returning the
+  original `completedAt`.
+- Note (15-minute rule): alignment is independently enforced by the `consultations_slot_aligned`
+  CHECK (DATA-10), so a client calling the RPC directly still gets `23514` and no misaligned row
+  can be stored.
+- Note (test matrix): the 16-case §5 matrix is asserted with a fake-client service unit test plus
+  the `030_lifecycle` trigger test; integration tests cover idempotently reachable states
+  (create → reschedule/cancel) because `past`/`completed` rows cannot be created through the API.
+
+Validation results:
+- `npx supabase db reset`: PASS (6 migrations + seed)
+- `npx supabase test db`: PASS — 225 assertions (010: 89, 020: 59, 030: 47, 040: 14, 050: 16)
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (12 files, 166 tests)
+
+## T8 — GET /api/admin/consultations  ✅ DONE  🔒 API
 Refs: ADM-01..03, API-05, API-11, API-30..32, NFR-03
 Tests: `tests/api/admin-list.test.ts`
-- [ ] All students' rows, with `student: { id, email }`, same paging/filter parser as T6
-- [ ] One embedded query for emails (no per-row query)
-- [ ] 401 anonymous, 403 student
+- [x] All students' rows, with `student: { id, email }`, same paging/filter parser as T6
+- [x] One embedded query for emails (no per-row query)
+- [x] 401 anonymous, 403 student
+
+- Note (embedded join): the admin list reads `consultations_with_status` and embeds the owner
+  in one query (`student:profiles!consultations_student_id_fkey(id, email)`); confirmed on the
+  local stack that the `security_invoker` view resolves the FK relationship and returns a single
+  object per row (not an array). The generated view type omits the embed, so it is narrowed once
+  in `toAdminConsultationJson` with a runtime guard (no `!`) that maps a missing profile to a
+  generic 500. No migration, seed or generated-type change (see DECISIONS).
+
+Validation results:
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (14 files, 186 tests)
+- `npx supabase test db`: PASS — 225 assertions
 
 ## T9 — Student dashboard UI
 Refs: STU-01..07, NFR-20, NFR-21, CONS-07
@@ -141,11 +249,34 @@ Validation results:
 
 ## T10 — Booking, reschedule, cancel UI
 Refs: BOOK-01..06, STU-05, STU-07, SEC-22
-- [ ] Names pre-filled from profile, editable; profile unchanged after submit
-- [ ] Date/time offers 15-minute steps and no past values (do not rely on `step` of `datetime-local` alone)
-- [ ] Shared Zod schema with the API; server errors displayed
-- [ ] Slot conflict shows "You already have a consultation at this time."
-- [ ] Cancel needs a confirmation step
+- [x] Names pre-filled from profile, editable; profile unchanged after submit
+- [x] Date/time offers 15-minute steps and no past values (do not rely on `step` of `datetime-local` alone)
+- [x] Shared Zod schema with the API; server errors displayed
+- [x] Slot conflict shows "You already have a consultation at this time."
+- [x] Cancel needs a confirmation step
+
+Notes:
+- Booking is an inline card on `/dashboard`; reschedule replaces the row's Actions
+  content. No new dependency, modal or form library. Both forms are `noValidate`:
+  `min`/`step={900}` are picker affordances, and every client slot check goes through
+  `validateSlotInput()` (past, 15-minute alignment, invalid/DST-gap).
+- Profile names are read server-side from the student's own `profiles` row (RLS)
+  inside the dashboard's Suspense boundary; no new API, no metadata.
+- The create form reuses `createConsultationSchema` (`.omit` for the details) and
+  the full schema for the final payload. Server errors use `apiErrorMessage(code)`;
+  no server messages are rendered.
+- Cancel keeps T9's `window.confirm()` and its E2E coverage (STU-05). T9's note that
+  reschedule was not rendered is superseded by this ticket.
+- Reschedule is offered only for `upcoming` rows (STU-04/CONS-02); a 409
+  `INVALID_STATE`/`NOT_FOUND` invalidates the list so stale actions disappear.
+
+Validation results:
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (18 files, 225 tests)
+- `npm run build`: PASS (Cache Components; `/dashboard` is partial prerender)
+- `npx supabase db reset`: PASS
+- `npm run test:e2e`: PASS (20 tests = 6 T10 + 13 T9 + the existing smoke test)
 
 ## T11 — Admin UI
 Refs: ADM-01, ADM-02, ADM-04 (optional), ADM-05

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { BookingForm } from "@/components/booking-form";
 import { ConsultationRow } from "@/components/consultation-row";
 import { LogoutButton } from "@/components/logout-button";
 import { Button } from "@/components/ui/button";
@@ -33,12 +34,17 @@ function LoadingRows() {
 export function StudentDashboard({
   userId,
   email,
+  firstName,
+  lastName,
 }: {
   userId: string;
   email: string | null;
+  firstName: string;
+  lastName: string;
 }) {
   const [statuses, setStatuses] = useState<DisplayStatus[]>([]);
   const [offset, setOffset] = useState(0);
+  const [isBooking, setIsBooking] = useState(false);
 
   const { data, error, isPending, isFetching, refetch } = useQuery<
     ConsultationsPage,
@@ -82,8 +88,28 @@ export function StudentDashboard({
             </p>
           ) : null}
         </div>
-        <LogoutButton />
+        <div className="flex flex-wrap items-center gap-2">
+          {!isBooking ? (
+            <Button type="button" onClick={() => setIsBooking(true)}>
+              Book consultation
+            </Button>
+          ) : null}
+          <LogoutButton />
+        </div>
       </div>
+
+      {isBooking ? (
+        <BookingForm
+          userId={userId}
+          defaultFirstName={firstName}
+          defaultLastName={lastName}
+          onBooked={() => {
+            setIsBooking(false);
+            setOffset(0);
+          }}
+          onClose={() => setIsBooking(false)}
+        />
+      ) : null}
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <fieldset className="flex flex-col gap-2">
