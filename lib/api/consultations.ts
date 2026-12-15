@@ -69,3 +69,45 @@ export function toConsultationJson(row: ConsultationViewRow): ConsultationJson {
     createdAt: row.created_at,
   };
 }
+
+/** The API-11 admin item: a student consultation plus the owning student. */
+export type AdminConsultationJson = ConsultationJson & {
+  student: { id: string; email: string };
+};
+
+/** API-31 list envelope for the admin list endpoint. */
+export type AdminConsultationsPage = {
+  data: AdminConsultationJson[];
+  pagination: Pagination;
+};
+
+/**
+ * A consultations_with_status row plus the `profiles` row PostgREST embeds for
+ * the consultations_student_id_fkey relationship. The generated view Row type
+ * does not model the embedded field, so it is declared here in one place. The
+ * embed is a to-one relationship, so `student` is a single object (or null when
+ * the referenced profile is missing, which the FK makes impossible).
+ */
+export type AdminConsultationRow = ConsultationViewRow & {
+  student: { id: string; email: string } | null;
+};
+
+/**
+ * Maps an admin list row to API-11: the shared consultation fields plus the
+ * owning student's `{ id, email }` (email from profiles, ADM-03). A missing
+ * profile is a data-integrity failure surfaced as a generic 500, never a
+ * `student: null`. No non-null assertions: the guard narrows the embed.
+ */
+export function toAdminConsultationJson(
+  row: AdminConsultationRow,
+): AdminConsultationJson {
+  const consultation = toConsultationJson(row);
+  if (!row.student || !row.student.id || !row.student.email) {
+    // Unreachable under the consultations_student_id_fkey foreign key.
+    throw new Error("Consultation is missing its student profile");
+  }
+  return {
+    ...consultation,
+    student: { id: row.student.id, email: row.student.email },
+  };
+}

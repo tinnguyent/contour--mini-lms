@@ -1,6 +1,9 @@
 import { ServiceError } from "@/lib/api/error";
 import {
+  toAdminConsultationJson,
   toConsultationJson,
+  type AdminConsultationRow,
+  type AdminConsultationsPage,
   type ConsultationJson,
   type ConsultationsPage,
   type DisplayStatus,
@@ -182,6 +185,49 @@ export async function listConsultations(
 
   return {
     data: page.map((row) => toConsultationJson(row)),
+    pagination: { limit: params.limit, offset: params.offset, hasMore },
+  };
+}
+
+/**
+ * Lists every student's consultations for an admin (ADM-01..03, API-30..32).
+ *
+ * Reads the view for its derived display_status (DATA-20) and embeds the owning
+ * student's profile in the same query, so the email comes back without a
+ * per-row query (ADM-03, NFR-03). Reuses T6's stable ordering and `limit + 1`
+ * hasMore convention. Access is gated by requireRole("admin") in the handler;
+ * the view/table RLS admin branch is the database backstop (SEC-06/07).
+ */
+export async function listAdminConsultations(
+  params: ListConsultationsParams,
+): Promise<AdminConsultationsPage> {
+  const supabase = await createClient();
+
+  let query = supabase
+    .from("consultations_with_status")
+    .select("*, student:profiles!consultations_student_id_fkey(id, email)");
+
+  if (params.statuses.length > 0) {
+    query = query.in("display_status", params.statuses);
+  }
+
+  const { data, error } = await query
+    .order("scheduled_at", { ascending: true })
+    .order("id", { ascending: true })
+    .range(params.offset, params.offset + params.limit);
+
+  if (error) {
+    throw mapConsultationDbError(error);
+  }
+
+  // The generated view type does not model the embedded field; this cast is the
+  // single boundary where the PostgREST join shape is asserted.
+  const rows = (data ?? []) as unknown as AdminConsultationRow[];
+  const hasMore = rows.length > params.limit;
+  const page = hasMore ? rows.slice(0, params.limit) : rows;
+
+  return {
+    data: page.map((row) => toAdminConsultationJson(row)),
     pagination: { limit: params.limit, offset: params.offset, hasMore },
   };
 }
