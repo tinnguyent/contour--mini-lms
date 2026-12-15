@@ -172,18 +172,19 @@ git archive --format=zip --prefix=contour-mini-lms/ -o contour-mini-lms.zip HEAD
   or reuses one already on port 3000 outside CI, and needs Chromium installed.
 - **Known E2E limitation (pre-existing, not fixed by T13).** On this machine the suite
   is intermittently red in the Playwright test "lands an admin on /admin and keeps them
-  out of /dashboard" (`tests/e2e/admin.spec.ts`): its assertion
-  `getByRole("heading", { name: "All consultations" })` has Playwright's 5 s expectation
-  timeout, and the first `/admin` render on a cold `next dev` can exceed it while routes
-  compile. `admin.spec.ts` is serial, so the nine tests after it are then reported as
-  "did not run". Observed on a freshly reset stack: with Playwright's default five
-  workers the run failed in every attempt (32 passed, 1 failed, 9 not run); with
+  out of /dashboard" (`tests/e2e/admin.spec.ts`): its
+  `getByRole("heading", { name: "All consultations" })` assertion uses Playwright's 5 s
+  expectation timeout. `admin.spec.ts` is serial, so the nine tests after it are then
+  reported as "did not run". Observed on a freshly reset stack: with Playwright's default
+  five workers the run failed in every attempt (32 passed, 1 failed, 9 not run); with
   `--workers=2` it passed 42/42 twice **and failed the same assertion twice**, so
   reducing workers does not reliably resolve it. The spec passes 12/12 when run alone.
   The identical failure reproduces on `main` (`8851365`) without any T13 change, so it is
-  an environment/timing limitation of this suite, not a product defect and not caused by
-  the documentation work. No test, Playwright configuration or application code was
-  changed to hide it — see `docs/TICKETS.md` for the recorded runs.
+  pre-existing and not caused by this work; its root cause has not been established. The
+  observed failure is consistent with a first-render timing issue (the 5 s expectation
+  expiring while a cold `next dev` compiles routes), but that has not been conclusively
+  verified, so a product defect cannot be ruled out. No test, Playwright configuration or
+  application code was changed to hide it — see `docs/TICKETS.md` for the recorded runs.
 - Student pagination interactions (Next/Previous, the `offset` sent to the API, the
   filter-reset to page 1, a failing later page and the empty states) are covered by
   route-mocked Playwright E2E tests in `tests/e2e/student-dashboard.spec.ts`. A live
@@ -623,7 +624,7 @@ not bugs.
 | The status filter runs on the computed `display_status`, so it is not index-backed. | The table is small, the list is paginated, and every filter value is bounded (API-30..32). | [Derived display status](#derived-display-status-computed-at-read-time-not-stored) |
 | Paging uses `offset`, which costs more at depth and can repeat or skip rows when data changes between page loads. | Each student has only a handful of consultations, so deep offsets are unlikely in practice. | API-30..31 |
 | The live multi-page journey is covered by route-mocked E2E, not a real second page. | A real page 2 needs 21+ seeded rows (page size 20), which would make every other suite depend on a large fixture. | Test notes above |
-| The Playwright E2E suite is intermittently red on this machine in the admin-routing test's `getByRole("heading", { name: "All consultations" })` assertion (5 s first-render expectation while `next dev` compiles routes); fewer workers do not reliably fix it. | Pre-existing and reproducible on `main`; no assertion was weakened and the spec passes 12/12 when run alone. | Test notes above |
+| The Playwright E2E suite is intermittently red on this machine in the admin-routing test's `getByRole("heading", { name: "All consultations" })` assertion (5 s expectation); the failure is consistent with a first-render timing issue, but the root cause is not established, and fewer workers do not reliably fix it. | Pre-existing: the identical failure reproduces on `main` (`8851365`) with no T13 changes; no assertion was weakened and the spec passes 12/12 when run alone. | Test notes above |
 | CSRF protection is the `Content-Type: application/json` guard only. | Writes are cookie-authenticated and always validated; a token scheme needs a decision about where to store it. | API-23 note, SEC-23 |
 | No CI pipeline, Dockerfile or hosting configuration is committed. | SPEC 1.2 puts production infrastructure out of scope; the deployment path is documented instead. | [Production deployment path](#production-deployment-path) |
 | No admin write path, user administration, profile editing or notifications. | Explicitly out of scope (SPEC 1.2), not missing features. | Security notes |
@@ -651,19 +652,23 @@ maintained beyond the take-home.
 
 - **CI** — one GitHub Actions workflow on pull requests running `npx tsc --noEmit`,
   `npm run lint`, `npm test` (Vitest unit/API/integration), `npx supabase test db` and
-  `npm run build`. The job must provision and start a local Supabase stack
-  (`npx supabase start`) before the integration tests and the pgTAP run, because both
-  need Docker-hosted Postgres and Auth. The Playwright suite (`npm run test:e2e`) should
+  `npm run build`. Before the live integration tests and the pgTAP suite it must
+  provision and start the local Supabase stack (`npx supabase start`), read the generated
+  credentials with `npx supabase status -o env` (it prints `API_URL`, `PUBLISHABLE_KEY`
+  and `SECRET_KEY`), and export them as `NEXT_PUBLIC_SUPABASE_URL`,
+  `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`, because those tests
+  need the stack's Postgres and Auth. The Playwright suite (`npm run test:e2e`) should
   become a required check only after the intermittent admin-routing failure above is
   resolved; a flaky required job blocks unrelated work and trains people to ignore red
   builds.
 - **CD** — deploy `main` after a merge, with a staging environment ahead of production,
   per-environment secrets and variables (the two `NEXT_PUBLIC_*` values per Supabase
   project), `npx supabase db push` as the migration step, and a post-deploy smoke check
-  (the deployed commit, sign-in, `/dashboard` and `/admin`). Migrations here are
-  forward-only, so a rollback means shipping a corrective migration or redeploying the
-  previous build — decide and rehearse that per environment instead of assuming an
-  automatic undo.
+  (the deployed commit, sign-in, `/dashboard` and `/admin`). Application rollback is only
+  possible while the migrated schema stays compatible with the previous application
+  version; otherwise recovery requires a corrective migration. Migrations cannot be
+  undone automatically, so migration compatibility and the rollback procedure should be
+  planned and rehearsed per environment.
 
 This stays out of scope for the submission (SPEC 1.2); the manual path under
 "Production deployment path" remains the documented one.
