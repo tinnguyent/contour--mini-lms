@@ -75,6 +75,11 @@ isOneToOne: false
                            },
 "is_student":
 { Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"reschedule_consultation":
+{ Args: { "p_id": string,"p_scheduled_at": string }; Returns: {
+              "consultation_id": string,"outcome": string
+            }[]
                            }
           }
           Enums: {
