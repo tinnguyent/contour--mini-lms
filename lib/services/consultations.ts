@@ -9,7 +9,9 @@ import {
   isAlignedTo15Minutes,
   parseIsoWithTimezone,
   type CreateConsultationInput,
+  type UpdateConsultationAction,
 } from "@/lib/schemas/consultations";
+import type { Database } from "@/lib/database.types";
 import { createClient } from "@/lib/supabase/server";
 
 type DbErrorLike = { code?: string | null };
@@ -182,4 +184,194 @@ export async function listConsultations(
     data: page.map((row) => toConsultationJson(row)),
     pagination: { limit: params.limit, offset: params.offset, hasMore },
   };
+}
+
+/**
+ * Placeholder written for a "complete" transition. The lifecycle trigger
+ * overwrites a NULL->non-NULL completed_at with the database clock (DATA-17), so
+ * this value is never persisted or returned; it only signals the transition.
+ */
+const COMPLETE_SENTINEL = new Date(0).toISOString();
+
+/** 409 INVALID_STATE for a transition that section 5 does not allow. */
+function invalidState(): never {
+  throw new ServiceError(
+    409,
+    "INVALID_STATE",
+    "This action is not allowed for the consultation's current status.",
+  );
+}
+
+/**
+ * Applies one PATCH action to the authenticated student's own consultation
+ * (T7: CONS-02..04, API-06/10, SEC-11).
+ *
+ * Order mirrors the spec: (1) payload time rules before any DB work so the
+ * specific 422 codes come from the API; (2) an ownership-scoped read so an
+ * unknown/foreign id is a 404; (3) a section-5 transition gate returning
+ * INVALID_STATE; (4) the write — reschedule through the reschedule_consultation
+ * RPC (structured slot_taken, API-22a), the others as direct updates; (5) a
+ * read-back through the view so display_status and trigger-set timestamps are
+ * derived by the database.
+ */
+export async function updateConsultation(
+  studentId: string,
+  id: string,
+  action: UpdateConsultationAction,
+): Promise<ConsultationJson> {
+  // 1. Reschedule-only time rules, before touching the database (SEC-11).
+  let rescheduleIso: string | null = null;
+  if (action.type === "reschedule") {
+    const parsed = parseIsoWithTimezone(action.scheduledAt);
+    if (!parsed) {
+      throw new ServiceError(
+        400,
+        "VALIDATION_ERROR",
+        "scheduledAt must be an ISO 8601 timestamp with an explicit timezone.",
+      );
+    }
+    if (!isAlignedTo15Minutes(parsed)) {
+      throw new ServiceError(
+        422,
+        "SLOT_NOT_ALIGNED",
+        "scheduledAt must be aligned to a 15-minute slot.",
+      );
+    }
+    if (parsed.getTime() <= Date.now()) {
+      throw new ServiceError(
+        422,
+        "SLOT_IN_PAST",
+        "scheduledAt must be in the future.",
+      );
+    }
+    rescheduleIso = parsed.toISOString();
+  }
+
+  // A client is only created once the cheap request-level rules have passed.
+  const supabase = await createClient();
+
+  // 2. Load the current row, ownership-scoped (API-06, API-03). maybeSingle()
+  //    treats "0 rows" as data=null instead of an error, so it maps to 404.
+  const { data: current, error: readError } = await supabase
+    .from("consultations_with_status")
+    .select("*")
+    .eq("id", id)
+    .eq("student_id", studentId)
+    .maybeSingle();
+
+  if (readError) {
+    throw mapConsultationDbError(readError);
+  }
+  if (!current) {
+    throw new ServiceError(404, "NOT_FOUND", "Consultation not found.");
+  }
+
+  // 3. Section 5 transition gate (SEC-11). "complete" on an already-completed row
+  //    is an explicit no-op: return it unchanged with its original timestamp.
+  switch (action.type) {
+    case "reschedule":
+    case "cancel":
+      if (current.display_status !== "upcoming") {
+        invalidState();
+      }
+      break;
+    case "complete":
+      if (current.display_status === "completed") {
+        return toConsultationJson(current);
+      }
+      if (current.display_status !== "past") {
+        invalidState();
+      }
+      break;
+    case "uncomplete":
+      if (current.display_status !== "completed") {
+        invalidState();
+      }
+      break;
+  }
+
+  // 4. Perform the transition.
+  if (action.type === "reschedule") {
+    // rescheduleIso is set whenever action.type is "reschedule" (step 1).
+    if (rescheduleIso === null) {
+      throw new ServiceError(500, "INTERNAL_ERROR", "Something went wrong.");
+    }
+    // The RPC converts only the slot-index unique violation into slot_taken; a
+    // non-slot 23505 or a lifecycle error propagates and is mapped below.
+    const { data, error } = await supabase.rpc("reschedule_consultation", {
+      p_id: id,
+      p_scheduled_at: rescheduleIso,
+    });
+    if (error) {
+      throw mapConsultationDbError(error);
+    }
+    const outcome = data?.[0];
+    if (!outcome) {
+      throw new ServiceError(500, "INTERNAL_ERROR", "Something went wrong.");
+    }
+    if (outcome.outcome === "slot_taken") {
+      throw new ServiceError(
+        409,
+        "SLOT_TAKEN",
+        "You already have a consultation at this time.",
+      );
+    }
+    if (outcome.outcome === "not_found") {
+      throw new ServiceError(404, "NOT_FOUND", "Consultation not found.");
+    }
+    if (outcome.outcome !== "updated") {
+      throw new ServiceError(500, "INTERNAL_ERROR", "Something went wrong.");
+    }
+  } else if (action.type === "cancel") {
+    await applyDirectUpdate(supabase, id, studentId, { status: "cancelled" });
+  } else if (action.type === "complete") {
+    await applyDirectUpdate(supabase, id, studentId, {
+      completed_at: COMPLETE_SENTINEL,
+    });
+  } else {
+    await applyDirectUpdate(supabase, id, studentId, { completed_at: null });
+  }
+
+  // 5. Read back through the view so display_status/timestamps come from the DB.
+  const { data: updated, error: rereadError } = await supabase
+    .from("consultations_with_status")
+    .select("*")
+    .eq("id", id)
+    .eq("student_id", studentId)
+    .maybeSingle();
+
+  if (rereadError) {
+    throw mapConsultationDbError(rereadError);
+  }
+  if (!updated) {
+    throw new ServiceError(500, "INTERNAL_ERROR", "Something went wrong.");
+  }
+
+  return toConsultationJson(updated);
+}
+
+/**
+ * A direct UPDATE for cancel/complete/uncomplete (no unique conflict is possible
+ * on these columns). A 0-row result means the row vanished or ownership changed
+ * between the pre-check and the write, so it is a 404 — never a silent 200.
+ */
+async function applyDirectUpdate(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  id: string,
+  studentId: string,
+  values: Database["public"]["Tables"]["consultations"]["Update"],
+): Promise<void> {
+  const { data, error } = await supabase
+    .from("consultations")
+    .update(values)
+    .eq("id", id)
+    .eq("student_id", studentId)
+    .select("id");
+
+  if (error) {
+    throw mapConsultationDbError(error);
+  }
+  if (!data || data.length === 0) {
+    throw new ServiceError(404, "NOT_FOUND", "Consultation not found.");
+  }
 }

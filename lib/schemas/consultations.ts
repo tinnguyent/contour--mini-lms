@@ -61,6 +61,23 @@ export function isAlignedTo15Minutes(date: Date): boolean {
   return date.getTime() % 900_000 === 0;
 }
 
+/**
+ * Generic UUID syntax: the canonical 8-4-4-4-12 hex shape, case-insensitive.
+ * This is NOT RFC 4122 version/variant validation — it only checks the textual
+ * shape, so any well-formed UUID (v1..v8, nil, max) passes. Used to decide that
+ * a path id cannot identify a consultation (the handler returns 404, not 400).
+ */
+export const UUID_SYNTAX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** ISO 8601 timestamp with an explicit timezone (shared by create + update). */
+const isoWithTimezone = z
+  .string()
+  .refine((value) => parseIsoWithTimezone(value) !== null, {
+    message:
+      "scheduledAt must be an ISO 8601 timestamp with an explicit timezone.",
+  });
+
 function trimmedText(label: string, max: number) {
   return z
     .string()
@@ -85,12 +102,7 @@ export const createConsultationSchema = z.strictObject({
   firstName: trimmedText("First name", 100),
   lastName: trimmedText("Last name", 100),
   reason: trimmedText("Reason", 500),
-  scheduledAt: z
-    .string()
-    .refine((value) => parseIsoWithTimezone(value) !== null, {
-      message:
-        "scheduledAt must be an ISO 8601 timestamp with an explicit timezone.",
-    }),
+  scheduledAt: isoWithTimezone,
 });
 
 export type CreateConsultationInput = z.infer<typeof createConsultationSchema>;
@@ -176,3 +188,32 @@ export const listConsultationsSchema = z
   }));
 
 export type ListConsultationsQuery = z.infer<typeof listConsultationsSchema>;
+
+/**
+ * PATCH /api/consultations/{id} body (T7, API-10). Exactly one of three shapes
+ * is accepted; a union of strict objects rejects every other shape (additional,
+ * conflicting, unknown or missing fields, empty body) as a 400 VALIDATION_ERROR.
+ *
+ * `self`-referential fields (studentId, firstName, lastName, reason, createdAt,
+ * updatedAt, completedAt, ...) are unknown to all three shapes, so attempts to
+ * change immutable fields (CONS-06) or ownership (API-03) are rejected here.
+ *
+ * This schema covers 400-level rules only. Alignment/future (422) and lifecycle
+ * transitions (409) are business rules enforced in the service (SEC-11).
+ */
+export const updateConsultationSchema = z.union([
+  z
+    .strictObject({ scheduledAt: isoWithTimezone })
+    .transform((value) => ({ type: "reschedule", scheduledAt: value.scheduledAt }) as const),
+  z
+    .strictObject({ status: z.literal("cancelled") })
+    .transform(() => ({ type: "cancel" }) as const),
+  z
+    .strictObject({ completed: z.boolean() })
+    .transform(
+      (value) =>
+        ({ type: value.completed ? "complete" : "uncomplete" }) as const,
+    ),
+]);
+
+export type UpdateConsultationAction = z.infer<typeof updateConsultationSchema>;
