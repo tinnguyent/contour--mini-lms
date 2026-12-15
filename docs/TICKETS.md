@@ -386,6 +386,81 @@ Validation results:
 
 ## T13 — README and clean-clone check
 Refs: DEL-01..03, SEC-23, NFR-05, NFR-14
-- [ ] Every DEL-02 bullet has a section
+- [x] Every DEL-02 bullet has a section
 - [ ] Fresh clone → follow README only → app runs and tests pass
-- [ ] No secrets in git history
+- [x] No secrets in git history
+
+- Note (README structure): `README.md` now has one section per DEL-02 bullet (11 H2
+  sections; bullet 1 is split into "Prerequisites" and "Setup, run and test commands").
+  A grep checklist moved from 0/10 to 11/11 headings, SEC-23 5/5 and NFR-05 7/7.
+  Template branding (hero image, badge links, Vercel deploy button, create-next-app and
+  cloud-project steps, "Feedback and issues", "More Supabase examples") is replaced by a
+  Mini-LMS introduction and a single starter credit. The T12 seed table and the
+  route-mocked pagination limitation are preserved; `.env.example` is unchanged and the
+  README explains that local values come from `npx supabase status`.
+- Note (design rationale): "Derived display status: computed at read time, not stored"
+  documents the DATA-20..23 precedence, why a persisted `upcoming` would need a
+  reconciliation job (stale between runs, retries, failure recovery, clock skew), the
+  `security_invoker = true` view, and the honest trade-offs (per-row evaluation, a
+  computed filter that is not index-backed, no direct index). The NFR-05 stored-column
+  translation is recorded as a conditional improvement, not a defect.
+- Note (diagrams): a Mermaid architecture diagram (browser, `proxy.ts` and Server
+  Components, Route Handlers, Auth, PostgREST, RPC, PostgreSQL with RLS/trigger/functions,
+  and both database paths with the browser as the trust boundary) and a Mermaid ER
+  diagram (`auth.users` 1:1 `profiles`, `profiles` 1:N `consultations`, keys and
+  important columns) live in the README. Indexes, policies, grants and triggers stay in
+  the object table and migrations so the ER diagram shows entities only.
+- Note (implemented / limitation / improvement): the README separates what is
+  implemented, known limitations (each with the reason it is acceptable) and conditional
+  future improvements (each with the condition for adopting it). SEC-23 gaps and NFR-05
+  items are retained; no MVP trade-off is presented as a bug.
+- Note (AI workflow): `docs/AI_WORKFLOW.md` records the actual workflow — requirement
+  analysis and ticket breakdown, Plan Mode investigation, human approval of plans, Act
+  Mode implementation, automated validation, diff and independent review, and human
+  approval before commits, pushes and merges — with no chat logs, prompts, credentials
+  or private information.
+- Note (AC2 not met, and why): the clean clone passed every documented setup and test
+  command except `npm run test:e2e`. That suite is intermittently red in the Playwright
+  test "lands an admin on /admin and keeps them out of /dashboard"
+  (`tests/e2e/admin.spec.ts`): its `getByRole("heading", { name: "All consultations" })`
+  assertion uses Playwright's 5 s expectation timeout and the first `/admin` render on a
+  cold `next dev` can exceed it while routes compile; `admin.spec.ts` is serial, so the
+  nine following tests report "did not run". Recorded runs on a freshly reset stack:
+  default workers (5) — 32 passed / 1 failed / 9 did not run, three times in the clean
+  clone and once in the original repository at `8851365`; `--workers=2` — 42 passed
+  twice (47.1 s, 47.5 s) and the same failure twice (38.2 s, 38.8 s), so reducing
+  workers does not reliably resolve it; the admin spec alone — 12/12 passed.
+  `--workers=2` was therefore not adopted as the documented command. No test, Playwright
+  configuration or application code was changed (out of T13 scope), so the limitation is
+  documented in the README and the box stays unticked.
+- Note (AC3): full-history scan. Only `.env.example` has ever been committed; no
+  JWT-shaped (`eyJ…`), `sb_secret_…` or `sb_publishable_…` strings and no private keys or
+  `SERVICE_ROLE_KEY=` assignments exist in any commit; `service_role` appears only as SQL
+  grants in migration `20261214000001` and a comment in `config.jsonc`, never as key
+  material.
+
+Validation results:
+- Clean clone `/tmp/t13-clean-check` from `327c18b`, with its own `node_modules`, `.next`
+  and `.env.local` (values read from `npx supabase status -o env`, never copied from the
+  working repo). The final README and `docs/AI_WORKFLOW.md` were synced as uncommitted
+  documentation files for the rerun; no code, config, migration, seed or test file
+  differs from the commit.
+- `npm ci`: PASS (491 packages in 5 s; the 3 audit advisories come from the existing lockfile)
+- `npx supabase db reset`: PASS (6 migrations + seed)
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS — 18 files, 244 tests (live integration included)
+- `npx supabase test db`: PASS — 5 files, 225 tests
+- `npm run build`: PASS (`/dashboard` and `/admin` partial prerender, API routes dynamic)
+- `npx playwright install chromium`: PASS
+- `npm run test:e2e`: 32 passed / 1 failed / 9 did not run (see the AC2 note; pre-existing
+  and reproducible on `main`)
+- `npm run test:e2e -- --workers=2`: 42 passed twice, 32 passed / 1 failed / 9 did not run
+  twice (not adopted as the documented command, see the AC2 note)
+- `npx playwright test tests/e2e/admin.spec.ts`: PASS — 12 tests
+- After the archive/Git setup rewrite, the clean clone re-ran the documented convergence
+  block and tests: `npx supabase db reset` PASS, `npm test` PASS (18 files, 244 tests),
+  `npx supabase test db` PASS (5 files, 225). The `npm ci` … `npm run dev` block is
+  byte-identical to the one used for the recorded runs, so those results still hold.
+- Secret scan: PASS (see the AC3 note)
+

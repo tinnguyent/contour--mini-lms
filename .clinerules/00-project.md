@@ -19,7 +19,6 @@ Next.js 16 App Router, strict TypeScript, Supabase (`@supabase/supabase-js`, `@s
 - One error shape (API-20) produced by one helper. DB rows are snake_case, API JSON is camelCase, mapped in one place.
 - No `any`, no unexplained `!` or `as`. Never hand-edit generated types.
 - No new dependency without asking. No features outside the spec (section 1.2).
-- The developer is new to Next.js: explain non-obvious Next.js/Supabase choices in one or two sentences.
 
 ## Next.js Documentation
 - Before implementing Next.js code, consult the relevant bundled documentation in `node_modules/next/dist/docs/`.
