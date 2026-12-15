@@ -312,8 +312,50 @@ Validation results:
 
 ## T11 — Admin UI
 Refs: ADM-01, ADM-02, ADM-04 (optional), ADM-05
-- [ ] Read-only paginated table with names, email, reason, time, status
-- [ ] No create/edit/cancel/complete control
+- [x] Read-only paginated table with names, email, reason, time, status
+- [x] No create/edit/cancel/complete control
+
+Notes:
+- `/admin` renders `components/admin-dashboard.tsx`, a read-only client component
+  that mirrors the T9 dashboard structure: TanStack Query holds server state,
+  `useState` holds only the status filter and paging offset. It imports no
+  mutation function and renders no Actions column, checkbox or booking button
+  (ADM-05); the only non-paging button is Logout.
+- Rows come from T8's `GET /api/admin/consultations` through one client helper,
+  `fetchAdminConsultations`, which shares the API-30/32 query builder with the
+  student list. A separate query-key namespace
+  `["admin-consultations", userId, statuses, offset]` keeps another student's
+  rows out of the student cache; `app/providers.tsx` still owns cache clearing
+  and the 401 navigation.
+- Names are the immutable consultation snapshot (CONS-06) and the email is the
+  T8 embedded `profiles` value (ADM-03): no per-row query, no new endpoint.
+  Times use the shared `formatScheduledAt` in the browser zone (CONS-07). Order
+  stays `scheduled_at ASC` per ADM-02, so page 1 shows the oldest rows; there is
+  no client-side re-sorting.
+- Admin responses are validated in the client (`isAdminConsultationsPage`):
+  envelope plus every consumed row field, including `student: { id, email }`.
+  A malformed payload becomes the shared `INTERNAL_ERROR` message instead of a
+  render crash.
+- `StatusBadge` moved verbatim to `components/status-badge.tsx` and is imported
+  by both tables, so a display status cannot render differently per page. The
+  loading skeleton stays local to each dashboard (no extraction).
+- ADM-04 is optional in the spec and was included; it reuses the student filter
+  semantics (canonical order, empty selection = all, offset reset, Clear).
+- The admin E2E spec is read-only but runs serially alongside the DB-mutating
+  T9/T10 specs on the shared local stack; its assertions are reason-scoped and
+  paging/empty/error states use `page.route` mocks instead of a 20+ row fixture.
+  The suite is run after `supabase db reset` with Auth healthy, like T9/T10.
+
+Validation results:
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (18 files, 244 tests; 11 new client tests)
+- `npm run build`: PASS (Cache Components; `/admin` is partial prerender, API routes dynamic)
+- `npx supabase db reset`: PASS
+- `npm run test:e2e`: PASS (35 tests = 12 T11 + 23 existing tests, including the smoke test)
+- Manual QA: admin page at 1280 and 375 px (screenshots); four columns with
+  name, email, reason, time and status; zero page-level horizontal overflow on
+  mobile; filter and paging verified by hand
 
 ## T12 — Playwright
 Refs: TEST-03, TEST-04

@@ -4,11 +4,11 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { SlotPicker } from "@/components/slot-picker";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import type { ConsultationJson, DisplayStatus } from "@/lib/api/consultations";
+import type { ConsultationJson } from "@/lib/api/consultations";
 import {
   cancelConsultation,
   rescheduleConsultation,
@@ -26,33 +26,7 @@ import {
   canReschedule,
   canToggleComplete,
   formatScheduledAt,
-  statusLabel,
 } from "@/lib/consultations/display";
-
-const BADGE_VARIANT: Record<
-  DisplayStatus,
-  "default" | "secondary" | "outline"
-> = {
-  upcoming: "default",
-  past: "outline",
-  completed: "secondary",
-  cancelled: "outline",
-};
-
-function StatusBadge({ status }: { status: DisplayStatus }) {
-  return (
-    <Badge
-      variant={BADGE_VARIANT[status]}
-      className={
-        status === "cancelled"
-          ? "border-destructive/40 text-destructive"
-          : undefined
-      }
-    >
-      {statusLabel(status)}
-    </Badge>
-  );
-}
 
 /**
  * One consultation row. Server state is never copied into React state: the
