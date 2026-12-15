@@ -278,6 +278,36 @@ Validation results:
 - `npx supabase db reset`: PASS
 - `npm run test:e2e`: PASS (20 tests = 6 T10 + 13 T9 + the existing smoke test)
 
+## T10.1 — Date & time picker UX polish
+Refs: BOOK-04, BOOK-06, NFR-20, NFR-21
+- [x] Native date picker + 15-minute time dropdown in booking and rescheduling
+- [x] Only valid future slots; date changes recalculate and clear invalid times
+- [x] `noValidate`, labels, keyboard focus and pending/disabled states preserved
+- [x] `validateSlotInput`/server authority unchanged; T9/T10 suites green
+
+Notes:
+- Native date input + native `<select>` via one shared `SlotPicker`; no new dependency.
+- Options come from `availableSlotTimes`, which filters all 96 candidates through
+  `validateSlotInput` (future, aligned, DST-gap-safe). This supersedes T10's
+  `min`/`step={900}` datetime-local affordance.
+- A date change keeps a still-valid time and clears an invalid one; opening the
+  reschedule editor reconciles its prefill.
+- Native picker dismissal is UA-owned: there is no standard close API, and
+  Safari/macOS intentionally keeps its date popover open on selection (WebKit
+  #216515). The split removes Chromium's pending-time cause; no JS/blur hack was
+  added, and manual Safari QA remains.
+- The old "fill a misaligned datetime" E2E case is replaced by option-level
+  assertions because the UI can no longer produce such a value; the
+  `validateSlotInput` unit tests still cover past/misaligned/gap rejection.
+
+Validation results:
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS
+- `npm test`: PASS (18 files, 233 tests)
+- `npm run build`: PASS (Cache Components; `/dashboard` is partial prerender)
+- `npx supabase db reset`: PASS
+- `npm run test:e2e`: PASS (23 tests = 9 T10/T10.1 + 13 T9 + the existing smoke test)
+
 ## T11 — Admin UI
 Refs: ADM-01, ADM-02, ADM-04 (optional), ADM-05
 - [ ] Read-only paginated table with names, email, reason, time, status

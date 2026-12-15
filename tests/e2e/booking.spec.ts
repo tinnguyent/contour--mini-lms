@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // Serial: the scenarios share one local database and the booking created below.
 test.describe.configure({ mode: "serial" });
@@ -32,8 +32,8 @@ function statusCell(page: Page, text: string) {
 }
 
 /**
- * A future local `datetime-local` value at 10:xx, which avoids wall-clock
- * hours that can be skipped by a DST transition.
+ * A future local date/time value at 10:xx, which avoids wall-clock hours that
+ * can be skipped by a DST transition. Split by `chooseSlot`.
  */
 async function futureSlot(
   page: Page,
@@ -62,6 +62,13 @@ async function expectedInstant(page: Page, value: string): Promise<string> {
   return page.evaluate((slot) => new Date(slot).toISOString(), value);
 }
 
+/** Chooses a combined local `YYYY-MM-DDTHH:mm` value in a picker. */
+async function chooseSlot(scope: Page | Locator, slot: string) {
+  const [date, time] = slot.split("T");
+  await scope.getByLabel("Date", { exact: true }).fill(date);
+  await scope.getByLabel("Time", { exact: true }).selectOption(time);
+}
+
 test("pre-fills from the profile, books, and leaves the profile unchanged (BOOK-01..03)", async ({
   page,
 }) => {
@@ -85,7 +92,7 @@ test("pre-fills from the profile, books, and leaves the profile unchanged (BOOK-
   await page.getByLabel("First name", { exact: true }).fill("Bobby");
   await page.getByLabel("Last name", { exact: true }).fill("Tran-Edited");
   await page.getByLabel("Reason", { exact: true }).fill(REASON);
-  await page.getByLabel("Date and time", { exact: true }).fill(bookingSlot);
+  await chooseSlot(page, bookingSlot);
   await page.getByRole("button", { name: "Book consultation" }).click();
 
   await expect(row(page, REASON)).toBeVisible();
@@ -114,7 +121,7 @@ test("shows the slot-conflict message for a duplicate slot (STU-07)", async ({
 
   await page.getByRole("button", { name: "Book consultation" }).click();
   await page.getByLabel("Reason", { exact: true }).fill(`${REASON} duplicate`);
-  await page.getByLabel("Date and time", { exact: true }).fill(bookingSlot);
+  await chooseSlot(page, bookingSlot);
   await page.getByRole("button", { name: "Book consultation" }).click();
 
   await expect(
@@ -129,11 +136,41 @@ test("shows the slot-conflict message for a duplicate slot (STU-07)", async ({
   await page.getByRole("button", { name: "Close", exact: true }).click();
 });
 
-test("rejects past, misaligned and DST-gap slots client-side (BOOK-04)", async ({
-  page,
-}) => {
+test("offers only 15-minute future slots (BOOK-04)", async ({ page }) => {
   await signIn(page);
+  // 09:07 in America/New_York (UTC-5). Fixed Date, real timers.
+  await page.clock.setFixedTime("2030-01-01T14:07:00Z");
 
+  await page.getByRole("button", { name: "Book consultation" }).click();
+  const dateField = page.getByLabel("Date", { exact: true });
+  const timeField = page.getByLabel("Time", { exact: true });
+
+  await dateField.fill("2030-01-01");
+  await expect(timeField).toBeEnabled();
+
+  const values = await timeField
+    .locator("option")
+    .evaluateAll((options) =>
+      options.map((option) => option.getAttribute("value") ?? "").filter(Boolean),
+    );
+
+  expect(values.length).toBeGreaterThan(0);
+  expect(values[0]).toBe("09:15");
+  expect(values).not.toContain("09:00");
+  for (const value of values) {
+    expect(value).toMatch(/^\d{2}:(00|15|30|45)$/);
+  }
+
+  const allFuture = await page.evaluate(
+    ({ date, times }) => {
+      const now = Date.now();
+      return times.every((time) => Date.parse(`${date}T${time}`) > now);
+    },
+    { date: "2030-01-01", times: values },
+  );
+  expect(allFuture).toBe(true);
+
+  // An incomplete slot is rejected locally and never sent to the API.
   let posts = 0;
   page.on("request", (request) => {
     if (
@@ -143,40 +180,66 @@ test("rejects past, misaligned and DST-gap slots client-side (BOOK-04)", async (
       posts += 1;
     }
   });
-
+  await page.getByLabel("Reason", { exact: true }).fill(`${REASON} incomplete`);
   await page.getByRole("button", { name: "Book consultation" }).click();
-  await page.getByLabel("Reason", { exact: true }).fill(`${REASON} invalid`);
-  const slotField = page.getByLabel("Date and time", { exact: true });
-  const submit = page.getByRole("button", { name: "Book consultation" });
-
-  await slotField.fill("2020-01-01T10:00");
-  await submit.click();
-  await expect(
-    page
-      .getByRole("alert")
-      .filter({ hasText: "Choose a time in the future." }),
-  ).toBeVisible();
-
-  await slotField.fill("2035-01-01T10:07");
-  await submit.click();
-  await expect(
-    page
-      .getByRole("alert")
-      .filter({ hasText: "Choose a time on a 15-minute slot." }),
-  ).toBeVisible();
-
-  // 2030-03-10 02:30 does not exist in America/New_York (spring-forward gap).
-  await slotField.fill("2030-03-10T02:30");
-  await submit.click();
   await expect(
     page
       .getByRole("alert")
       .filter({ hasText: "Choose a valid date and time." }),
   ).toBeVisible();
-
   expect(posts).toBe(0);
   await page.getByRole("button", { name: "Close", exact: true }).click();
 });
+
+test("does not offer DST-gap times (BOOK-04)", async ({ page }) => {
+  await signIn(page);
+
+  await page.getByRole("button", { name: "Book consultation" }).click();
+  const dateField = page.getByLabel("Date", { exact: true });
+  const timeField = page.getByLabel("Time", { exact: true });
+
+  // 2030-03-10 is a US spring-forward date in America/New_York.
+  await dateField.fill("2030-03-10");
+  await expect(timeField).toBeEnabled();
+
+  const values = await timeField
+    .locator("option")
+    .evaluateAll((options) =>
+      options.map((option) => option.getAttribute("value") ?? "").filter(Boolean),
+    );
+
+  for (const time of ["02:00", "02:15", "02:30", "02:45"]) {
+    expect(values).not.toContain(time);
+  }
+  expect(values).toContain("01:45");
+  expect(values).toContain("03:00");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+});
+
+test("keeps a valid time when the date changes and clears an invalid one (BOOK-04)", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.clock.setFixedTime("2030-01-01T14:07:00Z"); // 09:07 in New York
+
+  await page.getByRole("button", { name: "Book consultation" }).click();
+  const dateField = page.getByLabel("Date", { exact: true });
+  const timeField = page.getByLabel("Time", { exact: true });
+
+  await chooseSlot(page, "2030-01-02T00:15");
+  await expect(timeField).toHaveValue("00:15");
+
+  // 00:15 is past when the date becomes today, so it is cleared, not kept.
+  await dateField.fill("2030-01-01");
+  await expect(timeField).toHaveValue("");
+
+  // A still-valid time survives a date change.
+  await chooseSlot(page, "2030-01-02T10:00");
+  await dateField.fill("2030-01-03");
+  await expect(timeField).toHaveValue("10:00");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+});
+
 
 test("reschedules an upcoming consultation and hides the action elsewhere (BOOK-06, STU-04)", async ({
   page,
@@ -194,7 +257,7 @@ test("reschedules an upcoming consultation and hides the action elsewhere (BOOK-
   await row(page, REASON)
     .getByRole("button", { name: "Reschedule" })
     .click();
-  await page.getByLabel("New date and time", { exact: true }).fill(target);
+  await chooseSlot(row(page, REASON), target);
   await page.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect
@@ -260,6 +323,27 @@ test("displays the mapped invalid-state error from the server (STU-07)", async (
   await page.unroute("**/api/consultations/*");
 });
 
+test("keeps the date and time controls keyboard focusable (NFR-20)", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.getByRole("button", { name: "Book consultation" }).click();
+
+  const [futureDate] = (await futureSlot(page, 30, 0)).split("T");
+  const dateField = page.getByLabel("Date", { exact: true });
+  await dateField.fill(futureDate);
+
+  await dateField.focus();
+  await expect(dateField).toBeFocused();
+
+  const timeField = page.getByLabel("Time", { exact: true });
+  await timeField.focus();
+  await expect(timeField).toBeFocused();
+  await expect(timeField).toBeEnabled();
+
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+});
+
 test("keeps the booking form and editor inside the viewport on mobile (NFR-20)", async ({
   page,
 }) => {
@@ -267,7 +351,8 @@ test("keeps the booking form and editor inside the viewport on mobile (NFR-20)",
   await signIn(page);
 
   await page.getByRole("button", { name: "Book consultation" }).click();
-  await expect(page.getByLabel("Date and time", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Date", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Time", { exact: true })).toBeVisible();
   const withForm = await page.evaluate(
     () =>
       document.documentElement.scrollWidth -
@@ -277,12 +362,10 @@ test("keeps the booking form and editor inside the viewport on mobile (NFR-20)",
   await page.getByRole("button", { name: "Close", exact: true }).click();
 
   // The editor has a minimum width; the table card scrolls, not the page.
-  await row(page, "Subject questions")
-    .getByRole("button", { name: "Reschedule" })
-    .click();
-  await expect(
-    page.getByLabel("New date and time", { exact: true }),
-  ).toBeVisible();
+  const editor = row(page, "Subject questions");
+  await editor.getByRole("button", { name: "Reschedule" }).click();
+  await expect(editor.getByLabel("Date", { exact: true })).toBeVisible();
+  await expect(editor.getByLabel("Time", { exact: true })).toBeVisible();
   const withEditor = await page.evaluate(
     () =>
       document.documentElement.scrollWidth -

@@ -3,10 +3,10 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { SlotPicker } from "@/components/slot-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ConsultationJson, DisplayStatus } from "@/lib/api/consultations";
 import {
@@ -16,9 +16,10 @@ import {
 } from "@/lib/api/consultations-client";
 import { apiErrorMessage, type ApiError } from "@/lib/api/error";
 import {
-  nextSlotBoundary,
-  toSlotInputValue,
+  reconcileSlotValue,
+  toSlotFields,
   validateSlotInput,
+  type SlotValue,
 } from "@/lib/consultations/booking";
 import {
   canCancel,
@@ -69,7 +70,10 @@ export function ConsultationRow({
   const listKey = ["consultations", userId];
 
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
-  const [slotValue, setSlotValue] = useState("");
+  const [slotValue, setSlotValue] = useState<SlotValue>({
+    date: "",
+    time: "",
+  });
   const [slotError, setSlotError] = useState<string | null>(null);
 
   const complete = useMutation<void, ApiError, { completed: boolean }>({
@@ -107,13 +111,13 @@ export function ConsultationRow({
   const scheduledAt = formatScheduledAt(consultation.scheduledAt);
 
   const showEditor = rescheduleOpen && canReschedule(status);
-  const slotInputId = `reschedule-${consultation.id}`;
-  const slotErrorId = `${slotInputId}-error`;
-  // Picker affordance only; validateSlotInput is the authority (BOOK-04/06).
-  const minSlot = toSlotInputValue(nextSlotBoundary(new Date()));
 
   const openReschedule = () => {
-    setSlotValue(toSlotInputValue(new Date(consultation.scheduledAt)));
+    // An upcoming row's current slot is normally still valid; reconcile keeps
+    // the controls from showing a time the dropdown no longer offers.
+    setSlotValue(
+      reconcileSlotValue(toSlotFields(new Date(consultation.scheduledAt))),
+    );
     setSlotError(null);
     reschedule.reset();
     setRescheduleOpen(true);
@@ -129,7 +133,11 @@ export function ConsultationRow({
     event.preventDefault();
     if (reschedule.isPending) return;
 
-    const result = validateSlotInput(slotValue);
+    const slotInput =
+      slotValue.date && slotValue.time
+        ? `${slotValue.date}T${slotValue.time}`
+        : "";
+    const result = validateSlotInput(slotInput);
     setSlotError(result.ok ? null : result.message);
     if (result.ok) {
       reschedule.mutate(result.iso);
@@ -158,31 +166,16 @@ export function ConsultationRow({
             noValidate
             className="flex min-w-56 flex-col gap-2"
           >
-            <Label htmlFor={slotInputId}>New date and time</Label>
-            <Input
-              id={slotInputId}
-              type="datetime-local"
-              step={900}
-              min={minSlot}
+            <SlotPicker
               value={slotValue}
-              onChange={(event) => {
-                setSlotValue(event.target.value);
+              onChange={(next) => {
+                setSlotValue(next);
                 setSlotError(null);
               }}
-              required
+              error={slotError}
+              disabled={reschedule.isPending}
               autoFocus
-              aria-invalid={slotError ? true : undefined}
-              aria-describedby={slotError ? slotErrorId : undefined}
             />
-            {slotError ? (
-              <p
-                id={slotErrorId}
-                role="alert"
-                className="text-sm text-destructive"
-              >
-                {slotError}
-              </p>
-            ) : null}
             <div className="flex gap-2">
               <Button type="submit" size="sm" disabled={reschedule.isPending}>
                 {reschedule.isPending ? "Saving…" : "Save"}

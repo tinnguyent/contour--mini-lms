@@ -13,12 +13,12 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SlotPicker } from "@/components/slot-picker";
 import { createConsultation } from "@/lib/api/consultations-client";
 import { apiErrorMessage, type ApiError } from "@/lib/api/error";
 import {
-  nextSlotBoundary,
-  toSlotInputValue,
   validateSlotInput,
+  type SlotValue,
 } from "@/lib/consultations/booking";
 import {
   createConsultationSchema,
@@ -36,7 +36,7 @@ type DetailsField = "firstName" | "lastName" | "reason";
  * Booking form (BOOK-01..05). It owns its create mutation and invalidates the
  * list on success, so the server-derived row replaces local state (the T9
  * pattern). Every validation message is ours: the form is `noValidate`, and
- * `min`/`step` on the datetime input are picker affordances only.
+ * the date/time controls only offer values that `validateSlotInput` accepts.
  */
 export function BookingForm({
   userId,
@@ -57,7 +57,7 @@ export function BookingForm({
   const [firstName, setFirstName] = useState(defaultFirstName);
   const [lastName, setLastName] = useState(defaultLastName);
   const [reason, setReason] = useState("");
-  const [slot, setSlot] = useState("");
+  const [slot, setSlot] = useState<SlotValue>({ date: "", time: "" });
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<DetailsField, string>>
   >({});
@@ -71,13 +71,9 @@ export function BookingForm({
     },
   });
 
-  // Picker affordance only; validateSlotInput remains authoritative (BOOK-04).
-  const minSlot = toSlotInputValue(nextSlotBoundary(new Date()));
-
   const firstNameErrorId = `${formId}-first-name-error`;
   const lastNameErrorId = `${formId}-last-name-error`;
   const reasonErrorId = `${formId}-reason-error`;
-  const slotErrorId = `${formId}-slot-error`;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -97,7 +93,9 @@ export function BookingForm({
       }
     }
 
-    const slotResult = validateSlotInput(slot);
+    const slotInput =
+      slot.date && slot.time ? `${slot.date}T${slot.time}` : "";
+    const slotResult = validateSlotInput(slotInput);
     setFieldErrors(nextFieldErrors);
     setSlotError(slotResult.ok ? null : slotResult.message);
 
@@ -191,32 +189,15 @@ export function BookingForm({
             ) : null}
           </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor={`${formId}-slot`}>Date and time</Label>
-            <Input
-              id={`${formId}-slot`}
-              type="datetime-local"
-              step={900}
-              min={minSlot}
-              value={slot}
-              onChange={(event) => {
-                setSlot(event.target.value);
-                setSlotError(null);
-              }}
-              required
-              aria-invalid={slotError ? true : undefined}
-              aria-describedby={slotError ? slotErrorId : undefined}
-            />
-            {slotError ? (
-              <p
-                id={slotErrorId}
-                role="alert"
-                className="text-sm text-destructive"
-              >
-                {slotError}
-              </p>
-            ) : null}
-          </div>
+          <SlotPicker
+            value={slot}
+            onChange={(next) => {
+              setSlot(next);
+              setSlotError(null);
+            }}
+            error={slotError}
+            disabled={create.isPending}
+          />
 
           {create.error ? (
             <p role="alert" className="text-sm text-destructive">
